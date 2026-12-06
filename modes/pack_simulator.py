@@ -32,11 +32,21 @@ def get_catalog():
             ORDER BY s.release_date DESC,s.set_name,v.booster_name''').fetchall()
         from modes.secret_lair import catalog
         drops = catalog(conn)
+        from modes.precons import catalog as precon_catalog
+        precons = precon_catalog(conn)
+        from modes.misc_products import catalog as misc_catalog
+        misc_products = misc_catalog(conn)
     return [{**dict(row), 'label': BOOSTER_LABELS[row['booster_name']]}
-            for row in rows if row['booster_name'] in BOOSTER_LABELS] + drops
+            for row in rows if row['booster_name'] in BOOSTER_LABELS] + drops + precons + misc_products
 
 
 def load_product(set_code, booster_name):
+    if booster_name.startswith('misc-'):
+        from modes.misc_products import load
+        return load(set_code, booster_name)
+    if booster_name.startswith('precon-'):
+        from modes.precons import load
+        return load(set_code, booster_name)
     if set_code == 'SLD' and booster_name.startswith('secret-lair-'):
         from modes.secret_lair import load
         return load(booster_name)
@@ -88,6 +98,8 @@ def load_product(set_code, booster_name):
 
 
 def finish_for(card, sheet):
+    if sheet.get('finish_type') in {'normal', 'foil', 'etched'}:
+        return sheet['finish_type']
     if not sheet['sheet_is_foil']:
         return 'normal'
     if 'etched' in sheet['sheet_name'].lower() or 'etched' in card['promo_types']:
@@ -138,6 +150,9 @@ def draw_sheet(sheet, count):
 
 
 def open_product(product):
+    if product.get('product_kind') == 'misc':
+        from modes.misc_products import open_collection
+        return open_collection(product)
     if product.get('product_kind') == 'secret_lair':
         from modes.secret_lair import open_drop
         return open_drop(product)
@@ -146,13 +161,17 @@ def open_product(product):
     for name, count in variant['contents'].items():
         sheet = product['sheets'][name]
         cards.extend(public_card(card, sheet) for card in draw_sheet(sheet, count))
-    cards = sort_opened_chaos_pack_cards(cards, product['booster_name'], lambda _: None)
+    if product.get('product_kind') != 'precon':
+        cards = sort_opened_chaos_pack_cards(cards, product['booster_name'], lambda _: None)
     return {'set_code': product['set_code'], 'booster_name': product['booster_name'],
             'name': f"{product['set_name']} · {product['label']}", 'cards': cards,
             'variant_index': variant['booster_index']}
 
 
 def describe_product(product):
+    if product.get('product_kind') == 'misc':
+        from modes.misc_products import describe
+        return describe(product)
     if product.get('product_kind') == 'secret_lair':
         from modes.secret_lair import describe
         return describe(product)
@@ -166,8 +185,11 @@ def describe_product(product):
         slots.append({'name': name, 'label': sheet_label(name), 'min': min(counts), 'max': max(counts),
                       'chance': chance, 'foil': bool(sheet['sheet_is_foil']),
                       'pool_count': len(sheet['cards']), 'fixed': bool(sheet.get('fixed'))})
+        if product.get('product_kind') == 'precon':
+            slots[-1].update(label=name, note=f'{counts[0]} cards · Fixed contents')
     counts = [sum(v['contents'].values()) for v in product['variants']]
-    return {key: product[key] for key in ('set_code', 'booster_name', 'set_name', 'label', 'release_date')} | {
+    return {key: product[key] for key in ('set_code', 'booster_name', 'set_name', 'label', 'release_date',
+                                        'product_kind', 'product_id', 'expansion_name') if key in product} | {
         'slots': slots, 'min_cards': min(counts), 'max_cards': max(counts),
         'boxes': [{'id': box['product_uuid'], 'name': box['name'], 'packs': json.loads(box['packs_json']),
                    'image_type': box.get('image_type'),
@@ -177,7 +199,7 @@ def describe_product(product):
 
 
 def open_included_cards(item):
-    """Use exact printing IDs and finishes for bundle promos and land packs."""
+    """Use exact printing IDs and finishes for fixed product contents."""
     cards = []
     with closing(get_db_connection()) as conn:
         for entry in item['cards']:
@@ -190,7 +212,7 @@ def open_included_cards(item):
             if finish not in {'normal', 'foil', 'etched'}:
                 raise ValueError('An included card has an unsupported finish.')
             sheet = {'sheet_name': 'Included etched cards' if finish == 'etched' else 'Included cards',
-                     'sheet_is_foil': finish != 'normal'}
+                     'sheet_is_foil': finish != 'normal', 'finish_type': finish}
             cards.extend(public_card(card, sheet) for _ in range(entry['count']))
     return {'set_code': item['set_code'] or cards[0]['set_code'], 'booster_name': 'included-cards',
             'name': item.get('label', 'Included cards'), 'cards': cards, 'variant_index': None}

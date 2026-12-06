@@ -156,18 +156,12 @@
       );
     }
 
-    if (sortOption === "year_newest") {
+    if (sortOption === "date_newest" || sortOption === "date_oldest") {
+      const dateA = getNumericSortValue(rowA.dataset.releaseDateSort, 0);
+      const dateB = getNumericSortValue(rowB.dataset.releaseDateSort, 0);
+      if (Boolean(dateA) !== Boolean(dateB)) return dateA ? -1 : 1;
       return (
-        getNumericSortValue(rowB.dataset.releaseDateSort, 0) -
-          getNumericSortValue(rowA.dataset.releaseDateSort, 0) ||
-        compareText(rowA.dataset.cardName, rowB.dataset.cardName)
-      );
-    }
-
-    if (sortOption === "year_oldest") {
-      return (
-        getNumericSortValue(rowA.dataset.releaseDateSort, 99999999) -
-          getNumericSortValue(rowB.dataset.releaseDateSort, 99999999) ||
+        (sortOption === "date_newest" ? dateB - dateA : dateA - dateB) ||
         compareText(rowA.dataset.cardName, rowB.dataset.cardName)
       );
     }
@@ -270,6 +264,14 @@
     }
 
     return parsedYear;
+  }
+
+  function formatCardReleaseDate(card) {
+    const date = String(card.release_date || "");
+    const parsed = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(date + "T00:00:00") : null;
+    return parsed && !Number.isNaN(parsed.getTime())
+      ? parsed.toLocaleDateString(undefined, {year: "numeric", month: "short", day: "numeric"})
+      : date || card.release_year || "";
   }
 
   function getCardReleaseDateSortValue(card) {
@@ -874,10 +876,7 @@
       addFact("Mana value", numeric(card.mana_value) ? Number(card.mana_value) : "");
       const identity = getColorIdentityLabel(card.color_identity_json || "[]", card.type_line || "");
       addFact("Color identity", identity, identity.length > 24);
-      const date = String(card.release_date || "");
-      const parsed = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(date + "T00:00:00") : null;
-      addFact("Released", parsed && !Number.isNaN(parsed.getTime())
-        ? parsed.toLocaleDateString(undefined, {year:"numeric", month:"short", day:"numeric"}) : date || card.release_year);
+      addFact("Released", formatCardReleaseDate(card));
       addFact("Image source", card.image_source_label);
       addFact("EDHREC rank", numeric(card.edhrec_rank) && Number(card.edhrec_rank) > 0 ? "#" + Number(card.edhrec_rank).toLocaleString() : "");
       addFact("EDHREC salt", numeric(card.edhrec_saltiness) ? Number(card.edhrec_saltiness).toFixed(2) : "");
@@ -1641,10 +1640,10 @@
     }
 
     function setModalTitle(titleText, subtitleText) {
-      const modalTitle = document.querySelector(
+      const modalTitle = searchOverlay.querySelector(
         ".custom-draft-card-search-window-header h2",
       );
-      const modalSubtitle = document.querySelector(
+      const modalSubtitle = searchOverlay.querySelector(
         ".custom-draft-card-search-window-header .page-subtitle",
       );
 
@@ -1792,6 +1791,7 @@
     function getAdvancedSearchHasAnyValue() {
       if (window.DeckadenceCardTags?.active("search")) return true;
       return Boolean(
+        searchSortSelect?.value === "date_newest" || searchSortSelect?.value === "date_oldest" ||
         (searchInput && (searchInput.value || "").trim()) ||
         getSelectedMultiSelectValues(searchRarityFilter).length > 0 ||
         getSelectedMultiSelectValues(searchColorFilter).length > 0 ||
@@ -1930,6 +1930,7 @@
         const selectedSortValue = searchSortSelect
           ? searchSortSelect.value
           : "name_asc";
+        const dateSort = selectedSortValue === "date_newest" || selectedSortValue === "date_oldest";
 
         group.representative_card = getMostRecentCardPrinting(group.cards);
 
@@ -1937,7 +1938,7 @@
           const cardAAlreadyAdded = isSearchCardAlreadyAdded(cardA, existingLookup);
           const cardBAlreadyAdded = isSearchCardAlreadyAdded(cardB, existingLookup);
 
-          if (cardAAlreadyAdded !== cardBAlreadyAdded) {
+          if (!dateSort && cardAAlreadyAdded !== cardBAlreadyAdded) {
             return cardAAlreadyAdded ? -1 : 1;
           }
 
@@ -1955,6 +1956,8 @@
             getCardReleaseDateSortValue(cardA)
           );
         });
+
+        if (dateSort) group.representative_card = group.cards[0];
 
         group.already_in_set_count = group.cards.filter(function (card) {
           return isSearchCardAlreadyAdded(card, existingLookup);
@@ -2135,7 +2138,7 @@
       metaLineOne.className = "custom-draft-card-search-meta-line";
       metaLineOne.textContent = [
         card.set_code || "",
-        card.release_year ? card.release_year : "",
+        formatCardReleaseDate(card),
         card.collector_number ? "#" + card.collector_number : "",
         card.rarity || "",
       ]
@@ -2195,7 +2198,7 @@
       const galleryMeta = document.createElement("div");
       galleryMeta.className = "card-search-gallery-meta";
       const printingMeta = document.createElement("span");
-      printingMeta.textContent = [card.set_code, card.collector_number ? "#" + card.collector_number : "", card.release_year].filter(Boolean).join(" · ");
+      printingMeta.textContent = [card.set_code, card.collector_number ? "#" + card.collector_number : "", formatCardReleaseDate(card)].filter(Boolean).join(" · ");
       const rarityMeta = document.createElement("span");
       rarityMeta.textContent = card.rarity || "";
       galleryMeta.title = [printingMeta.textContent, rarityMeta.textContent,
@@ -2434,7 +2437,7 @@
       const meta = document.createElement("div");
       meta.className = "custom-draft-card-search-group-meta";
       const manaLabel = representative.mana_value == null || representative.mana_value === "" ? "" : "MV " + representative.mana_value;
-      meta.textContent = [representative.type_line, representative.set_name || representative.set_code, representative.release_year, manaLabel].filter(Boolean).join(" • ");
+      meta.textContent = [representative.type_line, representative.set_name || representative.set_code, formatCardReleaseDate(representative), manaLabel].filter(Boolean).join(" • ");
       main.append(title, meta);
       const addedPill = document.createElement("span");
       addedPill.className = "custom-draft-card-search-group-added-pill hidden";
@@ -3079,6 +3082,9 @@
           throw new Error(payload.message || "Failed to add card.");
         }
 
+        // Revision tokens must advance before the next request in a selected batch.
+        config.onAddResponse?.(payload);
+
         // A rejected add must not enter the client-side added cache.
         if (payload.inserted === false && !payload.card && config.addAllResultsUrl) {
           button.classList.remove("action-button-loading");
@@ -3468,7 +3474,7 @@
       }
 
       if (searchSortSelect) {
-        searchSortSelect.value = "year_newest";
+        searchSortSelect.value = "date_newest";
       }
 
       open();

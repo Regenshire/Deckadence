@@ -3,8 +3,9 @@
 {% block title %}Deckadence - Pack Simulator{% endblock %}
 {# Page Styles #}
 {% block page_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/card_search_theme.css', v='card-back-picker-1') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/print_export_modal.css', v='inkjet-6') }}">
-<link rel="stylesheet" href="/static/css/card_views.css">
+<link rel="stylesheet" href="/static/css/card_views.css?v=pack-edit-1">
 <link rel="stylesheet" href="/static/css/chaos_draft.css">
 <link rel="stylesheet" href="/static/css/basic_chaos_theme.css?v=3">
 <link rel="stylesheet" href="/static/css/sets_theme.css?v=3">
@@ -36,7 +37,7 @@
   <div class="chaos-draft-open-row chaos-draft-open-row-visible">
     <div class="chaos-draft-open-actions campaign-chaos-open-actions">
       <div class="sim-contents-heading"><h2 class="campaign-opened-heading" id="openingHeading">Ready to crack a pack?</h2><div id="singlePackSummary" class="sim-muted"></div></div>
-      <div class="sim-view-controls" hidden><div class="sim-sort"><label for="cardSort">Sort</label><select id="cardSort"><option value="pack">Pack order</option>{% if price_source != "none" %}<option value="price">Price</option>{% endif %}<option value="rarity">Rarity</option><option value="name">Name</option></select></div><div class="sim-sort"><label for="cardSize">Card Size</label><select id="cardSize">{% include "_card_size_options.html" %}</select></div></div><button id="skipAnimation" type="button" class="sim-text-button" hidden>Skip animation</button>
+      <div class="sim-view-controls" hidden><div class="sim-sort"><label for="cardSort">Sort</label><select id="cardSort">{% include '_card_sort_options.html' %}</select></div><div class="sim-sort"><label for="cardSize">Card Size</label><select id="cardSize">{% include "_card_size_options.html" %}</select></div></div><button id="skipAnimation" type="button" class="sim-text-button" hidden>Skip animation</button>
       <button id="detailsButton" type="button" class="action-button secondary-button" aria-expanded="false" aria-controls="priceSidebar" {% if price_source == "none" %}hidden{% endif %}><i class="fa-solid fa-chart-simple" aria-hidden="true"></i> Prices</button>
       <button id="simulatorPrintExport" type="button" class="action-button secondary-button" hidden><i class="fa-solid fa-print" aria-hidden="true"></i> Print / Export</button>
       <button id="saveButton" type="button" class="action-button secondary-button" hidden><i class="fa-regular fa-floppy-disk" aria-hidden="true"></i> Save</button>
@@ -46,6 +47,7 @@
     <p class="sim-status" id="simStatus" role="status" hidden></p>
     <section id="openedCards" hidden>
       <div class="sim-card-toolbar">
+        <button type="button" class="action-button secondary-button" data-pack-add-cards title="Add cards to this pack" aria-label="Add cards to this pack"><i class="fa-solid fa-plus" aria-hidden="true"></i></button>
         <div class="sim-pack-navigation" id="packNavigation" hidden><button class="sim-icon" id="previousPack" aria-label="Previous pack">‹</button><select id="packPosition" aria-label="Pack to view"></select><button class="sim-icon" id="nextPack" aria-label="Next pack">›</button><button class="sim-text-button" id="openRest">Open remaining packs</button></div>
         <button id="revealPack" class="sim-text-button" hidden>Reveal this pack</button><label class="sim-all-toggle" id="allCardsLabel" hidden><input id="showAllCards" type="checkbox"> All opened cards</label>
       </div>
@@ -57,7 +59,7 @@
 
   <dialog id="productDialog" class="sim-dialog sim-product-dialog sets-page" aria-labelledby="productDialogTitle">
     <header class="sim-dialog-header"><div><div class="campaign-stage-eyebrow">Choose your next opening</div><h2 id="productDialogTitle">Find a product</h2></div><button class="sim-icon" data-close aria-label="Close product selection">×</button></header>
-    <div class="sets-compact-filters sim-find-filters"><label>Search<input id="productSearch" type="search" placeholder="Secret Lair name, set, or booster…" autocomplete="off"></label><label>Product type<select id="boosterFilter"><option value="">All products</option></select></label><label>Sort<select id="productSort"><option value="recent">Newest first</option><option value="name">Product name</option></select></label></div>
+    <div class="sets-compact-filters sim-find-filters"><label>Search<input id="productSearch" type="search" placeholder="Deck, Secret Lair, set, or booster…" autocomplete="off"></label><label>Product type<select id="boosterFilter"><option value="">All products</option></select></label><label>Sort<select id="productSort"><option value="recent">Newest first</option><option value="name">Product name</option></select></label></div>
     <details id="secretLairUpdates" class="sim-lair-updates" hidden><summary>Secret Lair updates</summary>
       <p class="sim-muted">Discover announcements before every printing or bonus is known. Updates run in the background while Deckadence is open. Missed scheduled checks run when the app next opens, if enabled below. Times use this computer’s local timezone.</p>
       <div class="sim-lair-schedule">
@@ -118,4 +120,4 @@
 {% set print_export_subject_label = "opening" %}
 {% include "_print_export_modal.html" %}
 {% endblock %}
-{% block page_scripts_after_app %}<script src="{{ url_for('static', filename='js/print_export_modal.js', v='print-tuning-1') }}"></script><script src="/static/js/profit_effects.js?v=1"></script><script src="/static/js/pack_formation.js?v=1"></script><script src="/static/js/pack_simulator.js?v=secret-lair-2"></script>{% endblock %}
+{% block page_scripts_after_app %}{% include "_pack_card_editor.html" %}<script src="{{ url_for('static', filename='js/print_export_modal.js', v='print-tuning-1') }}"></script><script src="/static/js/profit_effects.js?v=1"></script><script src="/static/js/pack_formation.js?v=1"></script><script src="/static/js/pack_simulator.js?v=misc-products-1"></script>{% endblock %}

@@ -359,6 +359,7 @@
     if (card.matches(".deckbuilder-card, .deckbuilder-land-palette-card") && document.getElementById("deckbuilderCardContextMenu")) return;
     if (card.matches(".custom-draft-current-card-row, .custom-draft-current-grid-card") && document.getElementById("customDraftCardContextMenu")) return;
     if (card.matches(".chaos-pack-view-card") && document.getElementById("campaignPackCardContextMenu")) return;
+    if (card.hasAttribute("data-pack-card-id") && document.getElementById("packCardEditorMenu")) return;
     event.preventDefault();
     if (!fallback) {fallback = element("div", undefined, "tracking-tag-fallback"); document.body.append(fallback);}
     attachMenu(fallback, card);
@@ -844,6 +845,7 @@
           hasAlternateSource: null,
           removeBleed: null,
           isFoil: isFoil,
+          foilUpdateUrl: updateUrl,
         },
       }),
     );

@@ -5,10 +5,11 @@
 
 {# Page Styles #}
 {% block page_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/card_search_theme.css', v='card-back-picker-1') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/campaign_pack_detail.css', v='header-theme-2') }}">
 <link
     rel="stylesheet"
-    href="{{ url_for('static', filename='css/card_views.css') }}"
+    href="{{ url_for('static', filename='css/card_views.css', v='pack-edit-1') }}"
 >
 <link
     rel="stylesheet"
@@ -18,7 +19,7 @@
 
 {# Page Content #}
 {% block content %}
-<div class="screen screen-wide" id="basicPackDetailScreen">
+<div class="screen screen-wide" id="basicPackDetailScreen" data-pack-edit-url="{{ pack_edit_url }}" data-pack-edit-revision="{{ pack_edit_revision }}">
     <div class="page-panel chaos-pack-view-header-panel">
         <div class="chaos-pack-view-header-top">
             <div class="chaos-pack-view-header-copy">
@@ -29,6 +30,10 @@
             </div>
 
             <div class="chaos-pack-view-header-actions">
+                <label class="chaos-card-size-control" for="basicPackSortSelect"><span>Sort</span>
+                    <select id="basicPackSortSelect" data-card-sort-grid="#basicPackDetailScreen .chaos-pack-view-grid" data-sort-preference="deckadence.basicPack.sort">{% include '_card_sort_options.html' %}</select>
+                </label>
+                <button type="button" class="action-button secondary-button" data-pack-add-cards title="Add cards to pack" aria-label="Add cards to pack"><i class="fa-solid fa-plus" aria-hidden="true"></i></button>
                 <button type="button" id="packAnalysisButton" class="action-button secondary-button chaos-pack-view-back-button" aria-label="Pack Analysis"><i class="fa-solid fa-chart-column" aria-hidden="true"></i> Analysis</button>
                 {% if global_mpcfill_ready and cards %}<button type="button" class="action-button secondary-button mpcf-batch-launch" data-mpcfill-pack-best title="Auto Select MPCFill Best" aria-label="Auto Select MPCFill Best"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i></button>{% endif %}
                 <a
@@ -50,6 +55,12 @@
             class="chaos-pack-view-card"
             data-card-uuid="{{ card.card_uuid }}"
             data-card-name="{{ card.card_name }}"
+            data-card-rarity="{{ card.rarity or '' }}"
+            data-card-mana-value="{{ card.mana_value if card.mana_value is not none else '' }}"
+            data-card-color-identity="{{ card.color_identity_json or '[]' }}"
+            data-card-type-line="{{ card.type_line or '' }}"
+            data-pack-order="{{ loop.index0 }}"
+            data-pack-card-id="{{ loop.index0 }}"
             data-tracked-pack-card-id="{{ card.tracked_pack_card_id }}"
             data-is-foil="{{ 1 if card.sheet_is_foil else 0 }}"
         >
@@ -461,4 +472,7 @@
     enhancePackViewImages();
 })();
 </script>
+{% endblock %}
+{% block page_scripts_after_app %}
+{% include "_pack_card_editor.html" %}
 {% endblock %}

@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Deckadence - Print Packages{% endblock %}
+{% block page_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='css/print_packages.css', v='1') }}">{% endblock %}
+{% block content %}
+<main class="screen screen-wide print-packages-screen">
+  <div class="print-packages-heading">
+    <div><div class="pack-eyebrow">CARDS / PRINT PACKAGES</div><h1 class="page-title">Print Packages</h1><p class="page-subtitle">Small print jobs, ready when you are. Add cards or import a list with quantities.</p></div>
+  </div>
+  <form class="page-panel print-package-create" data-package-create action="{{ url_for('print_packages_create') }}">
+    <label for="newPackageName">Package name<input id="newPackageName" name="name" placeholder="e.g. Friday night upgrades" maxlength="160" required autocomplete="off"></label>
+    <button type="submit" class="action-button"><i class="fa-solid fa-plus" aria-hidden="true"></i> New print package</button>
+    <p class="print-package-status" role="status"></p>
+  </form>
+  {% if packages %}
+  <label class="print-package-filter" for="packageFilter">Find a package<input type="search" id="packageFilter" placeholder="Search by name…"></label>
+  <div class="print-package-list">
+  {% for package in packages %}
+    <a class="page-panel print-package-tile" href="{{ url_for('print_package_detail', package_id=package.package_id) }}" data-package-name="{{ package.name }}">
+      <i class="fa-solid fa-print" aria-hidden="true"></i><div><h2>{{ package.name }}</h2><p>{{ package.total_cards }} cards • Updated <time data-package-date datetime="{{ package.updated_at }}">{{ package.updated_at[:10] }}</time></p></div><span aria-hidden="true">→</span>
+    </a>
+  {% endfor %}
+  </div>
+  <p id="packageNoMatches" hidden>No packages match this search.</p>
+  {% else %}
+  <div class="page-panel print-package-empty"><h2>Your next print job starts here</h2><p>Name a package above, then add cards or paste a list. Your choices stay saved for later.</p></div>
+  {% endif %}
+</main>
+{% endblock %}
+{% block page_scripts_after_app %}<script src="{{ url_for('static', filename='js/print_packages.js', v='1') }}"></script>{% endblock %}

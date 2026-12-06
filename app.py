@@ -1473,6 +1473,8 @@ def get_card_back_label_title():
         if getattr(g, "print_export_label_mode_override", "") == "proxy":
             return ""
         if getattr(g, "print_export_label_text_override", None) is not None:
+            if (request.endpoint or "").startswith("print_package"):
+                return "PACKAGE NAME"
             return "DECK NAME"
     return "PACK CODE"
 
@@ -1490,6 +1492,7 @@ def get_request_print_scope():
         or endpoint.startswith("simulator_")
         or endpoint.startswith("campaign_chaos_")
         or endpoint.startswith("custom_draft_")
+        or endpoint.startswith("print_package")
     ):
         return "chaos"
 
@@ -2754,6 +2757,7 @@ upscaling_batch_status = {
     "completed_cards": 0,
     "failed_cards": 0,
     "skipped_cards": 0,
+    "skip_reasons": {},
     "current_card_uuid": "",
     "current_card_name": "",
     "plugin_id": "",
@@ -2869,6 +2873,7 @@ def get_upscaling_batch_status_copy():
     with upscaling_batch_lock:
         return {
             **upscaling_batch_status,
+            "skip_reasons": dict(upscaling_batch_status.get("skip_reasons", {})),
             "failure_samples": list(
                 upscaling_batch_status.get(
                     "failure_samples",
@@ -13172,12 +13177,16 @@ def get_image_owner_for_page():
     if "tracked_pack_id" in values:
         return "pack", str(values["tracked_pack_id"])
 
+    if "package_id" in values and str(request.endpoint or "").startswith("print_package"):
+        return "print_package", str(values["package_id"])
+
     return "", ""
 
 
 @app.url_defaults
 def add_image_owner_to_urls(endpoint, values):
     scoped_image_endpoints = {
+        "card_face_data",
         "chaos_card_image",
         "chaos_card_image_preview",
         "chaos_card_image_source",
@@ -13271,9 +13280,9 @@ def image_isolation_template_context():
 @alternate_image_api
 @isolation_operation
 def enable_alternate_image_isolation(owner_kind, owner_id):
-    if owner_kind not in {"deck", "set"}:
+    if owner_kind not in {"deck", "set", "print_package"}:
         raise ValueError(
-            "Isolation can be enabled only for a deck or custom set."
+            "Isolation can be enabled only for a deck, custom set, or print package."
         )
 
     if request.headers.get("X-Requested-With") != "XMLHttpRequest":
@@ -13304,8 +13313,8 @@ def enable_alternate_image_isolation(owner_kind, owner_id):
 @alternate_image_api
 @isolation_operation
 def disable_alternate_image_isolation(owner_kind, owner_id):
-    if owner_kind not in {"deck", "set"}:
-        raise ValueError("Isolation can be changed only for a deck or custom set.")
+    if owner_kind not in {"deck", "set", "print_package"}:
+        raise ValueError("Isolation can be changed only for a deck, custom set, or print package.")
 
     if request.headers.get("X-Requested-With") != "XMLHttpRequest":
         raise ValueError("Use the confirmation control to change isolation.")
@@ -22369,6 +22378,9 @@ def get_print_tuning_selection():
         pack = get_chaos_session_state("pending_manage_pack_preview", default_value=None)
         validate_preview_isolation(pack)
         cards = (pack or {}).get("cards", [])
+    elif endpoint == "print_package_print":
+        from db.print_packages import get_package
+        cards = get_package(values["package_id"])["cards"]
     elif endpoint in {"chaos_draft_open", "campaign_chaos_open"}:
         cards = (get_chaos_session_state("pending_opened_pack", default_value=None) or {}).get("cards", [])
     else:
@@ -25285,6 +25297,21 @@ def add_upscaled_state_to_cards(cards):
     return cards
 
 # *** PACK DETAILS - View, Print, and Export Saved Packs ***
+@app.post("/campaign-chaos/packs/<int:tracked_pack_id>/cards", defaults={"kind": "saved"})
+@app.post("/campaign-chaos/packs/preview/cards", defaults={"kind": "preview", "tracked_pack_id": None})
+@app.post("/chaos-draft/cards", defaults={"kind": "opened", "tracked_pack_id": None})
+def pack_cards_edit(kind, tracked_pack_id):
+    from modes.chaos import edit_pack_cards
+    try:
+        return jsonify(edit_pack_cards(kind, request.get_json(silent=True), tracked_pack_id))
+    except LookupError as exc:
+        return jsonify(ok=False, message=str(exc)), 404
+    except ValueError as exc:
+        return jsonify(ok=False, message=str(exc)), 400
+    except RuntimeError as exc:
+        return jsonify(ok=False, message=str(exc)), 409
+
+
 @app.route("/campaign-chaos/packs/<int:tracked_pack_id>", methods=["GET"])
 def campaign_chaos_pack_detail(tracked_pack_id):
     pack = get_tracked_pack_state_by_id(tracked_pack_id)
@@ -25306,6 +25333,8 @@ def campaign_chaos_pack_detail(tracked_pack_id):
     return render_template(
         "campaign_pack_detail.html",
         pack=pack,
+        pack_edit_url=url_for("pack_cards_edit", tracked_pack_id=tracked_pack_id),
+        pack_edit_revision="",
         cards=add_alternate_state_to_cards(cards),
         display_pack_prices=display_pack_prices,
         pack_price_source=pack_price_source,
@@ -25862,6 +25891,7 @@ def campaign_chaos_packs_add_custom_preview():
 @app.route("/campaign-chaos/packs/preview/view", methods=["GET"])
 @isolation_operation
 def campaign_chaos_pack_preview_view():
+    from modes.chaos import pack_cards_revision
     preview_pack = get_chaos_session_state("pending_manage_pack_preview", default_value=None)
 
     try:
@@ -25885,6 +25915,8 @@ def campaign_chaos_pack_preview_view():
 
     return render_template(
         "campaign_pack_detail.html",
+        pack_edit_url=url_for("pack_cards_edit", kind="preview"),
+        pack_edit_revision=pack_cards_revision(preview_pack),
         pack={
             "tracked_pack_id": 0,
             "set_code": (preview_pack.get("set_code") or "").strip(),
@@ -35958,20 +35990,8 @@ def get_card_upscale_batch_eligibility(
             "reason": "Card not found.",
         }
 
-    if not str(
-        card_row[
-            "scryfall_id"
-        ]
-        or ""
-    ).strip():
-        return {
-            "eligible": False,
-            "reason": (
-                "Card does not have a "
-                "Scryfall identity."
-            ),
-        }
-
+    # Match single-card upscaling: a usable image source is sufficient.
+    # Official preview images can exist before a Scryfall ID is assigned.
     context = (
         image_context
         or AlternateImageContext(
@@ -36129,7 +36149,7 @@ def get_card_upscale_batch_eligibility(
             return {
                 "eligible": False,
                 "reason": (
-                    "Scryfall image is "
+                    "Source image is "
                     "not available."
                 ),
             }
@@ -36242,11 +36262,7 @@ def get_next_upscale_batch_card_uuids(
         f"""
         SELECT cc.card_uuid
         FROM chaos_cards cc
-        WHERE COALESCE(
-                cc.scryfall_id,
-                ''
-              ) <> ''
-          AND (
+        WHERE (
                 (
                     COALESCE(
                         cc.is_dual_faced,
@@ -36672,6 +36688,7 @@ def run_upscaling_batch_job(
 
         set_upscaling_batch_status(
             stage="Running",
+            skip_reasons={},
             message=(
                 f"Preparing {total_cards} "
                 "card(s) for batch upscale..."
@@ -36696,6 +36713,7 @@ def run_upscaling_batch_job(
         completed_count = 0
         failed_count = 0
         skipped_count = 0
+        skip_reasons = {}
         legal_applied_count = 0
         legal_kept_count = 0
 
@@ -36709,9 +36727,12 @@ def run_upscaling_batch_job(
 
             if not card_row:
                 skipped_count += 1
+                reason = "Card not found."
+                skip_reasons[reason] = skip_reasons.get(reason, 0) + 1
 
                 set_upscaling_batch_status(
                     processed_cards=index,
+                    skip_reasons=dict(skip_reasons),
                     skipped_cards=(
                         skipped_count
                     ),
@@ -36743,9 +36764,12 @@ def run_upscaling_batch_job(
                 "eligible"
             ]:
                 skipped_count += 1
+                reason = eligibility["reason"] or "No usable image source."
+                skip_reasons[reason] = skip_reasons.get(reason, 0) + 1
 
                 set_upscaling_batch_status(
                     processed_cards=index,
+                    skip_reasons=dict(skip_reasons),
                     skipped_cards=(
                         skipped_count
                     ),
@@ -37240,6 +37264,7 @@ def upscaling_batch_start():
             "completed_cards": 0,
             "failed_cards": 0,
             "skipped_cards": 0,
+            "skip_reasons": {},
             "current_card_uuid": "",
             "current_card_name": "",
             "plugin_id": (
@@ -38150,6 +38175,7 @@ def chaos_draft_open_file():
 
 @app.route("/chaos-draft/view-data", methods=["GET"])
 def chaos_draft_view_data():
+    from modes.chaos import pack_cards_revision
     opened_pack = get_chaos_session_state("pending_opened_pack", default_value=None)
 
     if not opened_pack:
@@ -38177,10 +38203,15 @@ def chaos_draft_view_data():
         )
 
     serialized_cards = []
-    for card in cards:
+    for card_index, card in enumerate(cards):
         serialized_cards.append({
+            "pack_card_id": card_index,
             "card_uuid": card.get("card_uuid"),
             "card_name": card.get("card_name"),
+            "rarity": card.get("rarity"),
+            "mana_value": card.get("mana_value"),
+            "color_identity_json": card.get("color_identity_json"),
+            "type_line": card.get("type_line"),
             "image_src": url_for("chaos_card_image", card_uuid=card.get("card_uuid")),
             "finish_type": card.get("finish_type"),
             "sheet_is_foil": int(card.get("sheet_is_foil") or 0),
@@ -38205,6 +38236,7 @@ def chaos_draft_view_data():
     return jsonify({
         "ok": True,
         "pack_display_name": opened_pack.get("display_name") or "",
+        "pack_edit_revision": pack_cards_revision(opened_pack),
         "pack_total_cards": int(opened_pack.get("total_cards") or 0),
         "bonus_pack_opened": bool(opened_pack.get("bonus_pack_opened")),
         "display_pack_prices": display_pack_prices,
@@ -38214,6 +38246,7 @@ def chaos_draft_view_data():
 
 @app.route("/chaos-draft/view", methods=["GET"])
 def chaos_draft_view():
+    from modes.chaos import pack_cards_revision
     opened_pack = get_chaos_session_state("pending_opened_pack", default_value=None)
 
     if not opened_pack:
@@ -38230,6 +38263,8 @@ def chaos_draft_view():
 
     return render_template(
         "chaos_pack_view.html",
+        pack_edit_url=url_for("pack_cards_edit", kind="opened"),
+        pack_edit_revision=pack_cards_revision(opened_pack),
         pack_display_name=opened_pack.get("display_name") or "",
         pack_total_cards=int(opened_pack.get("total_cards") or 0),
         bonus_pack_opened=bool(opened_pack.get("bonus_pack_opened")),
@@ -39510,7 +39545,7 @@ def card_printings_search_response(set_code, card_uuid):
     except (TypeError, ValueError):
         return jsonify({"ok": False, "message": "Invalid printing page.", "results": []}), 400
     rows, total_count = search_chaos_cards_for_custom_draft_set(
-        set_code, exact_card_name=card["card_name"], sort_option="year_newest",
+        set_code, exact_card_name=card["card_name"], sort_option="date_newest",
         page=page, page_size=page_size,
     )
     return jsonify({
@@ -40119,6 +40154,9 @@ def sets():
     )
 
 # *** APP STARTUP - Start the Server and Open the Browser ***
+from ui.print_packages import register_print_package_routes
+register_print_package_routes(app, globals())
+
 def open_startup_browser(url):
     if (
         not getattr(sys, "frozen", False)
@@ -40142,6 +40180,8 @@ if __name__ == "__main__":
     initialize_database()
     backfill_finish_metadata()
     backfill_card_frame_metadata()
+    from db.precons import backfill_precons
+    backfill_precons()
     ensure_draft_testing_schema()
     from db.pack_simulator import repair_simulator_tracking_codes
     repair_simulator_tracking_codes()

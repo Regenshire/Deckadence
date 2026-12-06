@@ -1,4 +1,4 @@
-"""Conservative footer-only OCR and locally matched legal lettering replacement.
+"""Footer-layout detection and locally matched legal lettering replacement.
 
 Executed by the host with Studio's existing Python dependencies. No model
 downloads or plugin reinstall are needed. Coordinates always refer to the
@@ -58,8 +58,10 @@ def ocr_records(image, area, scan_width):
     # Tiny footer glyphs need more resolution than a whole-card OCR pass gives.
     scale = scan_width / crop.width
     crop = crop.resize((scan_width, round(crop.height*scale)), Image.Resampling.LANCZOS)
+    # Keep detected boxes even when recognition cannot read the tiny type.
+    # Confidence in the words is not confidence in the text's placement/size.
     lines, _ = text_engine()(np.asarray(crop)[:, :, ::-1].copy(),
-                             use_cls=False, use_rec=True, text_score=.35)
+                             use_cls=False, use_rec=True, text_score=0.)
     records = []
     for points, text, confidence in lines or []:
         points = [[float(x)/scale+left, float(y)/scale+top] for x, y in points]
@@ -117,6 +119,69 @@ def classic_footer(records, width, height):
     return accepted, protected
 
 
+def modern_geometry_line(record, width, height):
+    """Tiny type in the lower-right legal band is legal, regardless of words.
+
+    Scale all limits to the trimmed card: these boxes are much shorter than
+    the power/toughness digits, below rules/flavor, and right of the credits
+    and hologram. Recognition (including its confidence) is secondary only.
+    """
+    if not legal_geometry(record['points'], width, height, min_width=.005):
+        return False
+    left, top, right, bottom = bounds(record, width, height)
+    return (.56 <= left < right <= .965 and .934 <= top < bottom <= .979
+            and bottom-top <= .020)
+
+
+def complete_modern_records(records, wide, width, height):
+    """Use a complete OCR line to recover symbols split off by the other crop.
+
+    Both scans come from this image. Only replace boxes contained on the same
+    baseline; a stat, credit, or oversized box can never be swallowed by it.
+    """
+    records = list(records)
+    for line in wide:
+        if not (legal_line(line['points'], line['text'], line['confidence'], width, height)
+                or modern_geometry_line(line, width, height)):
+            continue
+        ll, lt, lr, lb = bounds(line, width, height)
+        matches, blocked = [], False
+        for record in records:
+            left, top, right, bottom = bounds(record, width, height)
+            intersection = max(0, min(right, lr)-max(left, ll))*max(0, min(bottom, lb)-max(top, lt))
+            area = (right-left)*(bottom-top)
+            if area <= 0 or intersection/area < .5:
+                continue
+            if (not legal_geometry(record['points'], width, height, min_width=.005)
+                    or abs((top+bottom-lt-lb)/2) > .004
+                    or bottom-top > (lb-lt)*1.35):
+                blocked = True
+                break
+            matches.append(record)
+        if blocked:
+            continue
+        # Keep the more precise narrow box unless the wide scan supplies a
+        # missing line, extra leading/trailing glyphs, or joins split fragments.
+        if len(matches) == 1:
+            left, top, right, bottom = bounds(matches[0], width, height)
+            if left-ll < .008 and lr-right < .008:
+                continue
+        if matches:
+            # Either scan can clip an end glyph. Recover the full extent of
+            # both, rather than losing a suffix while recovering the prefix.
+            boxes = [bounds(record, width, height) for record in matches]
+            left, top = min(ll, *(box[0] for box in boxes)), min(lt, *(box[1] for box in boxes))
+            right, bottom = max(lr, *(box[2] for box in boxes)), max(lb, *(box[3] for box in boxes))
+            points = [[left*width, top*height], [right*width, top*height],
+                      [right*width, bottom*height], [left*width, bottom*height]]
+            if not legal_geometry(points, width, height, min_width=.005):
+                continue
+            line = dict(line, points=points)
+        records = [record for record in records if record not in matches]
+        records.append(dict(line))
+    return records
+
+
 def detect_lines(image):
     width, height = image.size
     wide = ocr_records(image, CLASSIC_SEARCH, 2400)
@@ -127,8 +192,14 @@ def detect_lines(image):
         accepted, protected = classic
         return accepted, protect_stats(protected)
     accepted, protected = [], []
-    for record in ocr_records(image, SEARCH, 1200):
-        (accepted if legal_line(record['points'], record['text'], record['confidence'], width, height) else protected).append(record)
+    records = complete_modern_records(ocr_records(image, SEARCH, 1200), wide, width, height)
+    for record in records:
+        if legal_line(record['points'], record['text'], record['confidence'], width, height):
+            accepted.append(record)
+        elif modern_geometry_line(record, width, height):
+            accepted.append(dict(record, geometry_confirmed=True))
+        else:
+            protected.append(record)
     for record in wide:
         left, top, right, bottom = bounds(record, width, height)
         if left < SEARCH[0]-.01 < right and .918 <= top < bottom <= .987 and bottom-top <= .035:
@@ -138,7 +209,9 @@ def detect_lines(image):
     # Recognition can split off a tiny trademark prefix. Only join a literal
     # legal marker on the same baseline, immediately beside an accepted notice.
     # OCR boxes can slightly overlap even when the printed glyphs are separate.
-    for record in protected[:]:
+    # Visit right-to-left so multiple prefixes (TM, &, copyright) can join in
+    # sequence instead of leaving the first fragment stranded after one pass.
+    for record in sorted(protected[:], key=lambda item: bounds(item, width, height)[0], reverse=True):
         if (not re.fullmatch(r'[™®©Ⓒ&\s.]*|(?:TM)[™®©Ⓒ&\s.]*', record['text'], re.I)
                 or not legal_geometry(record['points'], width, height, min_width=.005)):
             continue
@@ -157,7 +230,25 @@ def detect_lines(image):
                 line['points'] = points
                 protected.remove(record)
                 break
-    return accepted, protect_stats(protected)
+    # Accepted fragments belong to one notice on their baseline.
+    # Join these before masking so their padding cannot leave seams/symbols.
+    accepted.sort(key=lambda item: bounds(item, width, height)[0])
+    merged = []
+    for record in accepted:
+        left, top, right, bottom = bounds(record, width, height)
+        for line in merged:
+            ll, lt, lr, lb = bounds(line, width, height)
+            if left-lr > .025 or abs((top+bottom-lt-lb)/2) > .004:
+                continue
+            points = [[ll*width, min(top,lt)*height], [max(right,lr)*width, min(top,lt)*height],
+                      [max(right,lr)*width, max(bottom,lb)*height], [ll*width, max(bottom,lb)*height]]
+            if legal_geometry(points, width, height, min_width=.005):
+                line.update(points=points, text=line['text']+' '+record['text'],
+                            geometry_confirmed=bool(line.get('geometry_confirmed') or record.get('geometry_confirmed')))
+                break
+        else:
+            merged.append(dict(record))
+    return merged, protect_stats(protected)
 
 
 def protect_stats(protected):
@@ -490,6 +581,7 @@ def process(image, replacement, custom_text, font_path, detector=detect_lines, r
         return image, info
     info['detected'] = True
     info['source_confirmed_lines'] = sum(bool(line.get('source_confirmed')) for line in lines)
+    info['geometry_confirmed_lines'] = sum(bool(line.get('geometry_confirmed')) for line in lines)
     info['regions'] = [[[round(x/image.width, 5), round(y/image.height, 5)] for x, y in line['points']] for line in lines]
     # Work only in the footer to bound memory and avoid full-resolution inpainting.
     classic = all(line.get('layout') == 'classic' for line in lines)

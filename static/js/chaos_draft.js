@@ -135,6 +135,16 @@ function initializeChaosDraftPage() {
   let currentWinningPack = null;
   let selectedExportAction = "copy";
   let inlinePackViewLoaded = false;
+  const cardSortSelect = document.getElementById("chaosCardSortSelect");
+  const cardSorter = window.DeckadenceCardSorting.bindGrid({select: cardSortSelect, grid: inlineViewGrid,
+    selector: ".chaos-pack-inline-card", preferenceKey: cardSortSelect?.dataset.sortPreference,
+    isBusy: () => animationInProgress});
+  const addPackCardsButton = document.querySelector("[data-pack-add-cards]");
+  const packEditor = window.DeckadencePackEditor.create({
+    url: "/chaos-draft/cards", button: addPackCardsButton, root: inlineViewGrid,
+    canEdit: () => inlinePackViewLoaded && !openInProgress,
+    refresh: loadInlinePackView,
+  });
   let currentPackSavedToDb = false;
   let inlinePackFaceMetadataByUuid = {};
   let activeInlineZoomSourceImage = null;
@@ -170,7 +180,12 @@ function initializeChaosDraftPage() {
   }
 
   function setPackOpenedPresentation(opened) {
+    if (addPackCardsButton) addPackCardsButton.hidden = !opened || !inlinePackViewLoaded;
     if (cardSizeSelect) cardSizeSelect.closest(".chaos-card-size-control").hidden = !opened || !inlinePackViewLoaded;
+    if (cardSortSelect) {
+      cardSortSelect.closest(".chaos-card-size-control").hidden = !opened || !inlinePackViewLoaded;
+      cardSortSelect.disabled = animationInProgress;
+    }
     if (viewButton) viewButton.classList.toggle("hidden", opened);
     const heading = document.querySelector(".campaign-opened-heading");
     if (heading) heading.textContent = opened
@@ -699,6 +714,7 @@ function initializeChaosDraftPage() {
     }
 
     // Reveal the end of the pack first without changing its saved/export order.
+    packEditor.setRevision(payload.pack_edit_revision);
     const cards = Array.isArray(payload.cards) ? [...payload.cards].reverse() : [];
     await loadInlinePackFaceMetadata(cards);
 
@@ -720,13 +736,18 @@ function initializeChaosDraftPage() {
 
     inlineViewGrid.innerHTML = "";
 
-    cards.forEach(function (cardData) {
+    cards.forEach(function (cardData, cardIndex) {
       const cardElement = document.createElement("div");
       cardElement.className = "chaos-pack-inline-card";
+      cardElement.dataset.packCardId = cardData.pack_card_id;
       cardElement.dataset.cardUuid = cardData.card_uuid || "";
       cardElement.dataset.trackingCard = "1";
       cardElement.dataset.cardName = cardData.card_name || "";
-      cardElement.dataset.cardName = cardData.card_name || "";
+      cardElement.dataset.cardRarity = cardData.rarity || "";
+      cardElement.dataset.cardManaValue = cardData.mana_value ?? "";
+      cardElement.dataset.cardColorIdentity = cardData.color_identity_json || "[]";
+      cardElement.dataset.cardTypeLine = cardData.type_line || "";
+      cardElement.dataset.packOrder = cardIndex;
 
       const badgesMarkup = buildPackBadgeMarkup(cardData);
       const upscaleButtonMarkup = buildInlinePackUpscaleButtonMarkup(cardData);
@@ -789,6 +810,8 @@ function initializeChaosDraftPage() {
 
     inlineViewPanel.classList.remove("hidden");
     inlinePackViewLoaded = true;
+    cardSorter?.apply();
+    if (addPackCardsButton) addPackCardsButton.hidden = false;
   }
 
   async function setPackRouletteExpanded(expanded) {
@@ -1802,6 +1825,8 @@ function initializeChaosDraftPage() {
         await window.advanceChaosCampaignPlayer();
       } catch (error) {
         animationInProgress = false;
+        if (cardSortSelect) cardSortSelect.disabled = false;
+        cardSorter?.apply();
         if (nextButton) nextButton.disabled = false;
         window.alert(error.message || "Failed to select next player.");
         return;

@@ -1,0 +1,14 @@
+{% set default_sort = card_sort_default|default('pack') %}
+<option value="pack"{% if default_sort == 'pack' %} selected{% endif %}>{{ card_sort_order_label|default('Pack order') }}</option>
+{% if global_price_source|default('none') != 'none' %}
+<option value="price">Price: High to low</option>
+<option value="price-asc">Price: Low to high</option>
+{% endif %}
+<option value="name">Name: A–Z</option>
+<option value="name-desc">Name: Z–A</option>
+<option value="rarity"{% if default_sort == 'rarity' %} selected{% endif %}>Rarity: High to low</option>
+<option value="rarity-asc">Rarity: Low to high</option>
+<option value="mana">Mana value: Low to high</option>
+<option value="mana-desc">Mana value: High to low</option>
+<option value="color">Color</option>
+<option value="type">Card type</option>

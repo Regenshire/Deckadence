@@ -21,6 +21,10 @@ from modes.pack_simulator import get_catalog, load_product, describe_product, op
 
 def register_pack_simulator_routes(app, get_config, get_print_defaults=None, render_pack_art=None):
     def pack_art(code, booster):
+        if booster.startswith('misc-'):
+            return url_for('pack_simulator_misc_art', product_id=booster.removeprefix('misc-'))
+        if booster.startswith('precon-'):
+            return url_for('pack_simulator_precon_art', product_id=booster.removeprefix('precon-'))
         if code == 'SLD' and booster.startswith('secret-lair-'):
             return url_for('pack_simulator_secret_lair_art', product_id=booster.removeprefix('secret-lair-'), v=7)
         return get_chaos_pack_art_image_src(get_chaos_pack_art_info(code, booster, app.static_folder)['image_path'])
@@ -42,12 +46,14 @@ def register_pack_simulator_routes(app, get_config, get_print_defaults=None, ren
         return code, booster
 
     def serialize(opening):
+        from db.database import enrich_pack_card_sort_metadata
         opening['box_image_src'] = box_art(opening['set_code'], opening['booster_name'], opening.get('image_type')) if opening.get('box_id') else None
         if opening['box_image_src']:
             opening['product_image_src'] = opening['box_image_src']
-        elif opening.get('product_kind') == 'secret_lair':
+        elif opening.get('product_kind') in {'secret_lair', 'precon', 'misc'}:
             opening['product_image_src'] = pack_art(opening['set_code'], opening['booster_name'])
         for pack in opening['packs']:
+            pack['cards'] = enrich_pack_card_sort_metadata(pack['cards'])
             pack['image_src'] = pack_art(pack['set_code'], pack['booster_name'])
             for card in pack['cards']:
                 card['image_src'] = url_for('chaos_card_image', card_uuid=card['card_uuid'])
@@ -79,6 +85,39 @@ def register_pack_simulator_routes(app, get_config, get_print_defaults=None, ren
             return jsonify(ok=True, products=products)
         except sqlite3.Error as exc:
             return failure(exc)
+
+    @lru_cache(maxsize=128)
+    def precon_art(name, code, deck_type, release_date):
+        if render_pack_art:
+            return render_pack_art(name, set_code=code, booster_name=deck_type,
+                                   set_name=name, release_date=release_date, pack_style='modern')
+        from modes.pack_art_rendering import PackFaceComposer
+        from pathlib import Path
+        root = Path(app.static_folder)
+        return PackFaceComposer(root / 'img/pack_art/_fallback/packback.png', root / 'fonts').from_label(
+            name, code, deck_type, release_date=release_date)
+
+    @app.get('/api/pack-simulator/precons/<uuid:product_id>/art')
+    def pack_simulator_precon_art(product_id):
+        from db.precons import ensure_schema
+        with closing(get_db_connection()) as conn:
+            ensure_schema(conn)
+            row = conn.execute('SELECT * FROM simulator_precons WHERE id=?', (str(product_id),)).fetchone()
+        if not row:
+            abort(404)
+        return send_file(BytesIO(precon_art(row['name'], row['set_code'], row['deck_type'], row['release_date'])),
+                         mimetype='image/png', max_age=3600)
+
+    @app.get('/api/pack-simulator/misc/<uuid:product_id>/art')
+    def pack_simulator_misc_art(product_id):
+        from db.misc_products import ensure_schema
+        with closing(get_db_connection()) as conn:
+            ensure_schema(conn)
+            row = conn.execute('SELECT * FROM simulator_misc_products WHERE id=?', (str(product_id),)).fetchone()
+        if not row:
+            abort(404)
+        return send_file(BytesIO(precon_art(row['name'], row['set_code'], 'Misc Product', row['release_date'])),
+                         mimetype='image/png', max_age=3600)
 
     @lru_cache(maxsize=128)
     def secret_lair_art(name, edition, release_date, style, artwork_bytes, art_crop):
@@ -183,7 +222,8 @@ def register_pack_simulator_routes(app, get_config, get_print_defaults=None, ren
             return jsonify(ok=True, cards=[public_card(c, sheet) | {
                 'image_src': url_for('chaos_card_image', card_uuid=c['card_uuid']),
                 'back_image_src': url_for('chaos_card_image', card_uuid=c['card_uuid'], face='back') if c['is_dual_faced'] else None,
-                'draw_chance': c['card_weight'] / total,
+                'draw_chance': 1 if sheet.get('fixed') else c['card_weight'] / total,
+                **({'quantity': c['card_weight']} if sheet.get('fixed') else {}),
             } for c in cards], fixed=bool(sheet.get('fixed')))
         except (ValueError, sqlite3.Error) as exc:
             return failure(exc)
@@ -221,7 +261,11 @@ def register_pack_simulator_routes(app, get_config, get_print_defaults=None, ren
             product = load_product(code, booster)
             count = data.get('count', 1)
             if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= 36:
-                raise ValueError('Open between 1 and 36 packs at a time.')
+                raise ValueError('Open between 1 and 36 products at a time.')
+            if product.get('product_kind') in {'precon', 'misc'}:
+                product_size = describe_product(product)['max_cards']
+                if count * product_size > 3000:
+                    raise ValueError(f'Open at most {3000 // product_size} copies of this product at a time.')
             cost = None
             if data.get('cost') not in (None, ''):
                 try:
@@ -233,6 +277,8 @@ def register_pack_simulator_routes(app, get_config, get_print_defaults=None, ren
                     raise ValueError('Enter a total cost between $0 and $1,000,000.')
             recipe = [{'set_code': code, 'booster_name': booster, 'count': count}]
             name = f"{product['set_name']} · {product['label']}"
+            if product.get('product_kind') == 'misc':
+                name = product['set_name']
             box = None
             if data.get('box_id'):
                 box = next((b for b in product['boxes'] if b['product_uuid'] == data['box_id']), None)
@@ -258,8 +304,8 @@ def register_pack_simulator_routes(app, get_config, get_print_defaults=None, ren
                        'card_count': index, 'cost': cost, 'box_id': data.get('box_id'),
                        'image_type': box.get('image_type') if box else None,
                        'count': count, 'product_image_src': pack_art(code, booster)}
-            if product.get('product_kind') == 'secret_lair':
-                payload.update(product_kind='secret_lair', product_id=product['product_id'])
+            if product.get('product_kind') in {'secret_lair', 'precon', 'misc'}:
+                payload.update(product_kind=product['product_kind'], product_id=product['product_id'])
             opening = save_opening(opening_id, payload)
             return jsonify(ok=True, opening=serialize(opening))
         except (ValueError, sqlite3.Error) as exc:
@@ -270,6 +316,20 @@ def register_pack_simulator_routes(app, get_config, get_print_defaults=None, ren
         try:
             return jsonify(ok=True, openings=list_openings())
         except sqlite3.Error as exc:
+            return failure(exc)
+
+    @app.post('/api/pack-simulator/cards')
+    def pack_simulator_edit_cards():
+        from db.pack_simulator import edit_opening_cards
+        try:
+            data = request.get_json(silent=True)
+            if not isinstance(data, dict):
+                raise ValueError('Choose a pack to edit.')
+            opening = edit_opening_cards(str(data.get('opening_id') or ''), data)
+            return jsonify(ok=True, inserted=data['action'] == 'add', opening=serialize(opening),
+                           total_cards=len(opening['packs'][data['pack_index']]['cards']),
+                           message='Card added to pack.' if data['action'] == 'add' else 'Card removed from pack.')
+        except (ValueError, sqlite3.Error) as exc:
             return failure(exc)
 
     @app.get('/api/pack-simulator/save-destinations')

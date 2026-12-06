@@ -1056,6 +1056,7 @@ for (const button of document.querySelectorAll(
             hasAlternateSource: null,
             removeBleed: null,
             isFoil: requestedFoilState,
+            foilUpdateUrl: currentFoilUpdateUrl,
           },
         }),
       );

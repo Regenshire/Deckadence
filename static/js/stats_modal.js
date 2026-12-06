@@ -376,8 +376,8 @@ function renderRanks(nonTokens){const spells=model.unique(nonTokens.filter(c=>!c
   // Both saved/preview packs and opened packs use this same adapter.
   const packScreen = document.getElementById("campaignPackDetailScreen") || document.getElementById("basicPackDetailScreen");
   if (packScreen) init({
-    context:"Pack",openButtonId:"packAnalysisButton",
+    context:packScreen.dataset.cardCollectionLabel === "print package" ? "Print Package" : "Pack",openButtonId:"packAnalysisButton",
     getSubtitle:() => packScreen.dataset.packDisplayName || packScreen.querySelector("h1")?.textContent || "Pack",
-    getCards:() => [...packScreen.querySelectorAll(".chaos-pack-view-card")].map((el,index) => ({cardUuid:el.dataset.cardUuid,cardName:el.dataset.cardName,entryId:el.dataset.trackedPackCardId || index,filtered:!window.DeckadenceCardTags || window.DeckadenceCardTags.matches(el,"pack")})),
+    getCards:() => [...packScreen.querySelectorAll(".chaos-pack-view-card")].map((el,index) => ({cardUuid:el.dataset.cardUuid,cardName:el.dataset.cardName,quantity:Number(el.dataset.quantity || 1),entryId:el.dataset.packCardId || el.dataset.trackedPackCardId || index,filtered:!window.DeckadenceCardTags || window.DeckadenceCardTags.matches(el,"pack")})),
   });
 })();

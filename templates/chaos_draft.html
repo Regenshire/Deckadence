@@ -1,10 +1,11 @@
 {# *** CHAOS DRAFT - Pack Selection and Opening *** #}
 {% extends "base.html" %} {% block title %}Deckadence - Chaos Draft{% endblock
 %} {% block page_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/card_search_theme.css', v='card-back-picker-1') }}">
 <script src="{{ url_for('static', filename='js/pack_opening.js', v='4') }}"></script>
 <link
   rel="stylesheet"
-  href="{{ url_for('static', filename='css/card_views.css') }}"
+  href="{{ url_for('static', filename='css/card_views.css', v='pack-edit-1') }}"
 />
 <link
   rel="stylesheet"
@@ -121,6 +122,9 @@
       >
         Open
       </button>
+      <label class="chaos-card-size-control" for="chaosCardSortSelect" hidden><span>Sort</span>
+        <select id="chaosCardSortSelect" data-sort-preference="deckadence.chaosDraft.sort">{% include '_card_sort_options.html' %}</select>
+      </label>
       <label class="chaos-card-size-control" for="chaosCardSizeSelect" hidden>
                 <span>Card Size</span>
                 <select id="chaosCardSizeSelect" data-size-preference="deckadence.chaosDraft.cardSize">{% include "_card_size_options.html" %}</select>
@@ -186,6 +190,7 @@
         {% endif %}
       </div>
 
+      <button type="button" class="action-button secondary-button" data-pack-add-cards hidden title="Add cards to pack" aria-label="Add cards to pack"><i class="fa-solid fa-plus" aria-hidden="true"></i></button>
       {% if global_card_upscaling_control_enabled %}
       <button
         type="button"
@@ -267,9 +272,10 @@
 {% endblock %} {% block page_scripts_after_app %}
 {% if global_card_upscaling_control_enabled %}
 <script src="{{ url_for('static', filename='js/image_compare.js', v='legal-1') }}"></script>
-<script src="{{ url_for('static', filename='js/upscale_batch.js', v='legal-1') }}"></script>
+<script src="{{ url_for('static', filename='js/upscale_batch.js', v='source-eligibility-2') }}"></script>
 {% endif %}
 <script src="{{ url_for('static', filename='js/spin_logo.js', v='arcane-1') }}"></script>
-<script src="{{ url_for('static', filename='js/chaos_draft.js', v='shared-spin-1') }}"></script>
+{% include "_pack_card_editor.html" %}
+<script src="{{ url_for('static', filename='js/chaos_draft.js', v='pack-sort-1') }}"></script>
 
 {% endblock %}

@@ -68,9 +68,7 @@
                 <label class="campaign-test-draft-card-size-control" for="campaignTestDraftPackSort">
                     <span>Sort</span>
                     <select id="campaignTestDraftPackSort" class="campaign-test-draft-picked-sort-select">
-                        <option value="rarity">Rarity</option>
-                        <option value="color">Color</option>
-                        <option value="mana">Mana Cost</option>
+                        {% with card_sort_default='rarity' %}{% include '_card_sort_options.html' %}{% endwith %}
                     </select>
                 </label>
                 <label class="campaign-test-draft-card-size-control" for="campaignTestDraftCardSizeSelect">
@@ -207,6 +205,8 @@
                     data-drag-type="pack-card"
                     data-draft-test-pack-card-id="{{ card.draft_test_pack_card_id }}"
                     data-card-uuid="{{ card.card_uuid }}"
+                    data-pack-order="{{ card.card_order }}"
+                    data-card-finish="{{ 'foil' if card.is_foil else 'normal' }}"
                     data-card-name="{{ card.card_name }}"
                     data-card-rarity="{{ card.rarity or '' }}"
                     data-card-type-line="{{ card.type_line or '' }}"
@@ -723,40 +723,14 @@
     const listViewButton = document.getElementById("campaignTestDraftListViewButton");
     const cardSizeSelect = document.getElementById("campaignTestDraftCardSizeSelect");
     const packSortSelect = document.getElementById("campaignTestDraftPackSort");
-    const packSortKey = "deckadence.testDraft.packSort";
-    let packSortMode = "rarity";
-    try {
-        const saved = localStorage.getItem(packSortKey);
-        if (["rarity", "color", "mana"].includes(saved)) packSortMode = saved;
-    } catch (_) {}
-    packSortSelect.value = packSortMode;
-    packSortSelect.addEventListener("change", () => {
-        packSortMode = packSortSelect.value;
-        try { localStorage.setItem(packSortKey, packSortMode); } catch (_) {}
-        currentPage = 1;
-        applyPagination();
-    });
+    let packOpeningActive = false;
+    const packPriceSource = {{ global_price_source|tojson }};
+    const packSorter = window.DeckadenceCardSorting.bindGrid({select: packSortSelect, grid: cardList,
+        selector: '.campaign-test-draft-card', preferenceKey: 'deckadence.testDraft.packSort',
+        isBusy: () => packOpeningActive,
+        onSort: () => { if (!packOpeningActive) { currentPage = 1; applyPagination(); } }});
     function sortPackCards() {
-        if (!cardList) return;
-        const rarity = {mythic: 0, rare: 1, uncommon: 2, common: 3, basic: 4};
-        const colorRank = card => {
-            let colors = [];
-            try { colors = JSON.parse(card.dataset.cardColorIdentity || "[]"); } catch (_) {}
-            if (!Array.isArray(colors)) colors = [];
-            colors = [...new Set(colors.filter(c => "WUBRG".includes(c)))];
-            return colors.length > 1 ? 5 : colors.length === 1 ? "WUBRG".indexOf(colors[0]) : 6;
-        };
-        const mana = card => {
-            const value = card.dataset.cardManaValue;
-            return value !== "" && Number.isFinite(Number(value)) ? Number(value) : Infinity;
-        };
-        Array.from(cardList.querySelectorAll('.campaign-test-draft-card')).sort((a, b) => {
-            let difference;
-            if (packSortMode === "color") difference = colorRank(a) - colorRank(b);
-            else if (packSortMode === "mana") difference = mana(a) - mana(b);
-            else difference = (rarity[(a.dataset.cardRarity || "").toLowerCase()] ?? 5) - (rarity[(b.dataset.cardRarity || "").toLowerCase()] ?? 5);
-            return difference || (a.dataset.cardName || "").localeCompare(b.dataset.cardName || "");
-        }).forEach(card => cardList.appendChild(card));
+        packSorter?.apply();
     }
 
     const confirmPickButton = document.getElementById("campaignTestDraftConfirmPickButton");
@@ -866,6 +840,8 @@
             '<div class="campaign-test-draft-card" draggable="true" data-drag-type="pack-card" ' +
                 'data-draft-test-pack-card-id="' + escapeHtml(card.draft_test_pack_card_id) + '" ' +
                 'data-card-uuid="' + escapeHtml(card.card_uuid) + '" ' +
+                'data-pack-order="' + escapeHtml(card.card_order) + '" ' +
+                'data-card-finish="' + (card.is_foil ? 'foil' : 'normal') + '" ' +
                 'data-card-name="' + escapeHtml(card.card_name) + '" ' +
                 'data-card-rarity="' + escapeHtml(card.rarity || "") + '" ' +
                 'data-card-type-line="' + escapeHtml(card.type_line || "") + '" ' +
@@ -915,14 +891,21 @@
             }
 
             cardElement.dataset.cardEventsBound = "1";
+            if (packPriceSource !== 'none') {
+                const price = window.DeckadencePrices.create({card_uuid: cardElement.dataset.cardUuid,
+                    finish_type: cardElement.dataset.cardFinish}, packPriceSource);
+                cardElement.querySelector('.campaign-test-draft-card-footer').appendChild(price);
+            }
             cardElement.tabIndex = 0;
             cardElement.setAttribute("role", "button");
             cardElement.setAttribute("aria-label", "Select " + (cardElement.dataset.cardName || "card"));
             cardElement.addEventListener("keydown", function (event) {
+                if (event.target.closest('[data-card-prices]')) return;
                 if (event.key === " " || event.key === "Enter") { event.preventDefault(); selectCard(cardElement); }
             });
 
             cardElement.addEventListener("click", function (event) {
+                if (event.target.closest('[data-card-prices]')) return;
                 event.preventDefault();
                 selectCard(cardElement);
             });
@@ -2025,6 +2008,8 @@
         openedRounds.add(key);
         try { sessionStorage.setItem(key, "1"); } catch (_) {}
         cardList.style.visibility = "hidden";
+        packOpeningActive = true;
+        packSortSelect.disabled = true;
         const image = new Image();
         image.src = art;
         const area = document.getElementById("campaignTestDraftCardArea");
@@ -2035,7 +2020,12 @@
             await animateDeckadencePackOpening(cardList, image);
         } catch (_) {
             // Missing artwork must never prevent a pick.
-        } finally { cardList.style.visibility = ""; area.inert = wasInert; }
+        } finally {
+            cardList.style.visibility = ""; area.inert = wasInert;
+            packOpeningActive = false;
+            packSortSelect.disabled = false;
+            applyPagination();
+        }
     }
 
     function applyDraftStatePayload(payload) {

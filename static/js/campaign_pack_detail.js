@@ -3,28 +3,10 @@
   const campaignPackDetailScreen = document.getElementById(
     "campaignPackDetailScreen",
   );
+  const collectionLabel = campaignPackDetailScreen?.dataset.cardCollectionLabel === "print package" ? "Print Package" : "Pack";
 
   const cardSizeSelect = document.getElementById("packDetailCardSizeSelect");
   const cardGrid = campaignPackDetailScreen?.querySelector(".chaos-pack-view-grid");
-  const sortSelect = document.getElementById("packDetailSortSelect");
-  if (sortSelect && cardGrid) {
-    const rarityRank = {mythic: 5, "mythic rare": 5, rare: 4, uncommon: 3, common: 2, special: 1, bonus: 1};
-    function sortCards() {
-      const cards = Array.from(cardGrid.querySelectorAll(".chaos-pack-view-card"));
-      const originalOrder = (a, b) => Number(a.dataset.packOrder) - Number(b.dataset.packOrder);
-      cards.sort((a, b) => {
-        if (sortSelect.value === "rarity") {
-          return (rarityRank[(b.dataset.cardRarity || "").toLowerCase()] || 0)
-            - (rarityRank[(a.dataset.cardRarity || "").toLowerCase()] || 0) || originalOrder(a, b);
-        }
-        if (sortSelect.value === "name") return (a.dataset.cardName || "").localeCompare(b.dataset.cardName || "") || originalOrder(a, b);
-        return originalOrder(a, b);
-      });
-      cards.forEach(card => cardGrid.appendChild(card));
-    }
-    sortSelect.addEventListener("change", sortCards);
-    sortCards();
-  }
 
   const previewSaveButton = document.getElementById("packPreviewSaveButton");
   if (previewSaveButton) {
@@ -446,7 +428,7 @@
     }
   }
 
-  function updateCampaignPackFoilBadge(cardUuid, isFoil) {
+  function updateCampaignPackFoilBadge(cardUuid, isFoil, foilUpdateUrl) {
     if (!cardUuid) {
       return;
     }
@@ -458,6 +440,7 @@
     );
 
     matchingCards.forEach(function (cardElement) {
+      if (foilUpdateUrl && cardElement.querySelector(".alternate-image-button")?.dataset.foilUpdateUrl !== foilUpdateUrl) return;
       cardElement.dataset.isFoil = isFoil ? "1" : "0";
 
       const gearButton = cardElement.querySelector(".alternate-image-button");
@@ -503,7 +486,7 @@
       return;
     }
 
-    updateCampaignPackFoilBadge(detail.cardUuid || "", Boolean(detail.isFoil));
+    updateCampaignPackFoilBadge(detail.cardUuid || "", Boolean(detail.isFoil), detail.foilUpdateUrl);
   });
 
   const cardFaceDataUrl = campaignPackDetailScreen
@@ -1046,6 +1029,10 @@
   }
 
   async function handleCampaignPackCardContextAction(actionName, cardElement, actionButton) {
+    if (actionName === "remove-card") {
+      await window.DeckadencePackEditor.current.remove(cardElement);
+      return;
+    }
     const changePrintingButton = cardElement.querySelector(
       ".campaign-pack-change-printing-button",
     );
@@ -1131,7 +1118,7 @@
   });
 
   document.getElementById("campaignPackMpcFillBestButton")?.addEventListener("click",()=>{
-    window.DeckadenceMpcFillBatch?.open(getCampaignPackBatchUpscaleCardUuids(), {sourceLabel:"Pack contents"});
+    window.DeckadenceMpcFillBatch?.open(getCampaignPackBatchUpscaleCardUuids(), {sourceLabel:collectionLabel + " contents"});
   });
 
   if (batchUpscaleButton) {
@@ -1160,7 +1147,7 @@
       }
 
       window.iMomirUpscaleBatch.requestCards(cardUuids, {
-        title: "Batch Upscale Pack",
+        title: "Batch Upscale " + collectionLabel,
 
         sourceLabel: packDisplayName,
 

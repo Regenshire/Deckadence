@@ -51,6 +51,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/card_spot_foil.css', v='72') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/card_prices.css', v='compact-3') }}">
     <script src="{{ url_for('static', filename='js/card_prices.js', v='compact-4') }}" data-default-price-source="{{ global_price_source }}"></script>
+    <script src="{{ url_for('static', filename='js/card_sorting.js', v='1') }}"></script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/themes.css', v='theme-surfaces-20') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/white_mana_flair.css', v='adaptive-nav-1') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/surge_highlight.css', v='1') }}">
@@ -166,7 +167,7 @@
             </div>
 
             <div
-              class="app-nav-menu {% if request.endpoint in ['deckbuilder_index', 'deckbuilder_open', 'deckbuilder_new', 'deck_roulette', 'campaign_chaos_test_draft_deck_builder', 'sets', 'campaign_chaos_packs_manage', 'campaign_chaos_packs', 'campaign_chaos_pack_detail'] %}app-nav-menu-active{% endif %}"
+              class="app-nav-menu {% if request.endpoint in ['deckbuilder_index', 'deckbuilder_open', 'deckbuilder_new', 'deck_roulette', 'campaign_chaos_test_draft_deck_builder', 'sets', 'campaign_chaos_packs_manage', 'campaign_chaos_packs', 'campaign_chaos_pack_detail', 'print_packages_index', 'print_package_detail'] %}app-nav-menu-active{% endif %}"
             >
               <div
                 class="app-nav-main-control"
@@ -255,6 +256,13 @@
                   >
                     Manage
                   </a>
+                </div>
+                <div class="app-nav-dropdown-group">
+                  <a class="app-nav-dropdown-heading app-nav-dropdown-heading-link" href="{{ url_for('print_packages_index') }}">
+                    <span class="app-nav-heading-icon"><i class="fa-solid fa-print" aria-hidden="true"></i></span>
+                    <span>Print Packages</span>
+                  </a>
+                  <a class="app-nav-dropdown-item app-nav-dropdown-item-indented" href="{{ url_for('print_packages_index') }}" role="menuitem">Manage</a>
                 </div>
               </div>
             </div>
@@ -619,7 +627,7 @@
 
     {% block page_scripts_before_app %}{% endblock %}
 
-    <script src="{{ url_for('static', filename='js/app.js', v='reminder-badge-1') }}"></script>
+    <script src="{{ url_for('static', filename='js/app.js', v='pack-edit-1') }}"></script>
 
     {% block page_scripts_after_app %}{% endblock %}
 

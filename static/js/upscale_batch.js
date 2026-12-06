@@ -990,9 +990,14 @@
     messageElement.textContent =
       status.message || status.stage || "Batch Upscale";
 
+    const skipReasons = Object.entries(status.skip_reasons || {});
+    const skipSummary = skipReasons.length
+      ? "Skipped: " + skipReasons.map(([reason, count]) => count + " — " + reason).join(" ")
+      : "Batch processing has finished.";
+
     detailElement.textContent = status.is_running
       ? "The batch continues " + "even if this window " + "is closed."
-      : status.error || "Batch processing " + "has finished.";
+      : status.error || skipSummary;
 
     currentCardElement.textContent = status.current_card_name
       ? "Currently Upscaling: " + status.current_card_name
@@ -1180,7 +1185,7 @@
         settings.message ||
         "Choose how many of " +
           "the next eligible " +
-          "Scryfall cards to " +
+          "cards to " +
           "upscale.",
     });
   }

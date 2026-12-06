@@ -271,6 +271,7 @@ def ensure_isolation_storage_schema(connection):
         ("deck", "decks", "deck_id"),
         ("set", "custom_draft_sets", "set_code"),
         ("pack", "tracked_chaos_packs", "tracked_pack_id"),
+        ("print_package", "print_packages", "package_id"),
     ):
         columns = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
         if "alternate_image_scope_id" not in columns:
@@ -365,6 +366,7 @@ class IsolationStorage:
             ("decks", "alternate_image_scope_id"),
             ("custom_draft_sets", "alternate_image_scope_id"),
             ("tracked_chaos_packs", "alternate_image_scope_id"),
+            ("print_packages", "alternate_image_scope_id"),
             ("draft_test_pack_cards", "image_scope_id"),
         ):
             columns = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
@@ -565,10 +567,12 @@ class AlternateImageRepository:
     @staticmethod
     def owner_key(owner_kind, owner_id):
         """Return trusted table/key identifiers and a normalized owner ID."""
-        if owner_kind in {"deck", "pack"}:
+        if owner_kind in {"deck", "pack", "print_package"}:
             clean_owner_id = str(owner_id).strip()
             if not clean_owner_id.isdecimal() or int(clean_owner_id) <= 0:
-                raise ValueError("Invalid deck ID.")
+                raise ValueError("Invalid collection ID.")
+            if owner_kind == "print_package":
+                return "print_packages", "package_id", int(clean_owner_id)
             if owner_kind == "pack":
                 return "tracked_chaos_packs", "tracked_pack_id", int(clean_owner_id)
 
@@ -803,6 +807,9 @@ class AlternateImageIsolationService:
                 WHERE deck_id = ?
             """
             parameters = (owner_id, owner_id)
+        elif owner_kind == "print_package":
+            membership_sql = "SELECT DISTINCT card_uuid FROM print_package_cards WHERE package_id = ?"
+            parameters = (owner_id,)
         else:
             membership_sql = """
                 SELECT card_uuid FROM custom_draft_set_cards
@@ -877,9 +884,12 @@ class AlternateImageIsolationService:
                 )
 
             now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+            updated_column = "updated_at" if owner_kind == "print_package" else "updated_at_utc"
+            if owner_kind == "print_package":
+                now = datetime.now(timezone.utc).isoformat(timespec="seconds")
             connection.execute(
                 f"UPDATE {table_name} "
-                "SET alternate_image_scope_id = NULL, updated_at_utc = ? "
+                f"SET alternate_image_scope_id = NULL, {updated_column} = ? "
                 f"WHERE {key_name} = ?",
                 (now, owner_id),
             )
@@ -987,11 +997,14 @@ class AlternateImageIsolationService:
                 from plugin_system.card_spot_foil import copy_spot_foil_scope
                 copy_spot_foil_scope(connection, "global", scope_id,
                                      [member["card_uuid"] for member in original_state[0]])
+                updated_column = "updated_at" if owner_kind == "print_package" else "updated_at_utc"
+                owner_updated_at = (datetime.now(timezone.utc).isoformat(timespec="seconds")
+                                    if owner_kind == "print_package" else now_utc)
                 updated = connection.execute(
                     f"UPDATE {table_name} "
-                    "SET alternate_image_scope_id = ?, updated_at_utc = ? "
+                    f"SET alternate_image_scope_id = ?, {updated_column} = ? "
                     f"WHERE {key_name} = ? AND alternate_image_scope_id IS NULL",
-                    (scope_id, now_utc, owner_id),
+                    (scope_id, owner_updated_at, owner_id),
                 )
                 if updated.rowcount != 1:
                     raise RuntimeError("The collection could not be isolated.")
@@ -1927,6 +1940,8 @@ def initialize_database():
             (key, value),
         )
 
+    from db.print_packages import ensure_schema as ensure_print_package_schema
+    ensure_print_package_schema(conn)
     ensure_isolation_storage_schema(conn)
     conn.commit()
     conn.close()
@@ -2073,6 +2088,27 @@ def mtgjson_card_frame_metadata(card):
     effects = card.get("frameEffects")
     effects = [value for value in effects if isinstance(value, str)] if isinstance(effects, list) else []
     return json.dumps(effects), int(card.get("isFullArt") is True), int(card.get("isTextless") is True)
+
+
+def enrich_pack_card_sort_metadata(cards):
+    """Fill view metadata for older saved packs without changing their saved contents."""
+    entries = [dict(card) for card in cards or []]
+    fields = ('mana_value', 'color_identity_json', 'rarity', 'type_line')
+    wanted = list({c['card_uuid'] for c in entries if c.get('card_uuid')
+                   and any(field not in c for field in fields)})
+    metadata = {}
+    if wanted:
+        with closing(get_db_connection()) as conn:
+            for start in range(0, len(wanted), 500):
+                batch = wanted[start:start + 500]
+                for row in conn.execute('SELECT card_uuid,mana_value,color_identity_json,rarity,type_line '
+                                        f'FROM chaos_cards WHERE card_uuid IN ({",".join("?" for _ in batch)})', batch):
+                    metadata[row['card_uuid']] = dict(row)
+    for card in entries:
+        for field in fields:
+            if field not in card:
+                card[field] = metadata.get(card.get('card_uuid'), {}).get(field)
+    return entries
 
 
 def backfill_card_frame_metadata():
@@ -4006,6 +4042,30 @@ def normalize_card_search_set_codes(value):
     ))
 
 
+def prepare_card_search_release_dates(conn):
+    """Resolve printing dates without changing the imported catalog.
+
+    The connection-local lookup uses the same merged drop records as the pack
+    picker, including local corrections, and disappears when the search closes.
+    """
+    conn.execute("CREATE TEMP TABLE IF NOT EXISTS card_search_release_dates "
+                 "(card_uuid TEXT PRIMARY KEY, release_date TEXT NOT NULL)")
+    conn.execute("DELETE FROM temp.card_search_release_dates")
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'secret_lair_products'").fetchone():
+        from db.secret_lair import card_release_dates
+        conn.executemany("INSERT INTO temp.card_search_release_dates VALUES (?, ?)",
+                         card_release_dates(conn).items())
+    # SLD is an ongoing series: its 2019 set date is not a fallback for an
+    # undated new drop. Other sets can safely use their ordinary release date.
+    return """COALESCE(
+        (SELECT NULLIF(sd.released_at, '') FROM scryfall_default_cards sd
+         WHERE sd.scryfall_id = cc.scryfall_id),
+        (SELECT rd.release_date FROM temp.card_search_release_dates rd
+         WHERE rd.card_uuid = cc.card_uuid),
+        CASE WHEN UPPER(cc.set_code) <> 'SLD' THEN NULLIF(s.release_date, '') END,
+        '')"""
+
+
 def search_chaos_cards_for_custom_draft_set(
     set_code,
     search_text="",
@@ -4088,6 +4148,10 @@ def search_chaos_cards_for_custom_draft_set(
     clean_type_filter = str(type_filter or "").strip().lower()
     clean_set_code_filters = normalize_card_search_set_codes(set_code_filter)
     clean_sort_option = str(sort_option or "name_asc").strip().lower()
+    # Preserve older callers and saved sort preferences.
+    clean_sort_option = {"year_newest": "date_newest", "year_oldest": "date_oldest"}.get(
+        clean_sort_option, clean_sort_option)
+    date_sort = clean_sort_option in {"date_newest", "date_oldest"}
     clean_digital_filter = str(digital_filter or "").strip().lower()
     clean_exclude_added_filter = str(exclude_added_filter or "").strip().lower()
     raw_frame_effects = frame_effects_filter if isinstance(frame_effects_filter, (list, tuple, set)) else str(frame_effects_filter or "").split(",")
@@ -4158,6 +4222,7 @@ def search_chaos_cards_for_custom_draft_set(
             parsed_year_end = None
 
     has_any_filter = any([
+        date_sort,
         include_tags,
         exclude_tags,
         clean_search_text,
@@ -4182,6 +4247,7 @@ def search_chaos_cards_for_custom_draft_set(
 
     conn = get_db_connection()
     cursor = conn.cursor()
+    release_date_sql = prepare_card_search_release_dates(conn)
 
     where_clauses = []
     params = [clean_set_code]
@@ -4400,12 +4466,12 @@ def search_chaos_cards_for_custom_draft_set(
         params.extend(clean_set_code_filters)
 
     if parsed_year_start is not None:
-        where_clauses.append("CAST(SUBSTR(COALESCE(s.release_date, ''), 1, 4) AS INTEGER) >= ?")
-        params.append(parsed_year_start)
+        where_clauses.append(f"{release_date_sql} >= ?")
+        params.append(f"{parsed_year_start:04d}-01-01")
 
     if parsed_year_end is not None:
-        where_clauses.append("CAST(SUBSTR(COALESCE(s.release_date, ''), 1, 4) AS INTEGER) <= ?")
-        params.append(parsed_year_end)
+        where_clauses.append(f"NULLIF({release_date_sql}, '') < ?")
+        params.append(f"{parsed_year_end + 1:04d}-01-01")
 
     if clean_exclude_added_filter:
         if parsed_exclude_deck_id is not None:
@@ -4504,7 +4570,7 @@ def search_chaos_cards_for_custom_draft_set(
     order_exact_params = []
     search_rank_sql = ""
 
-    if clean_search_text:
+    if clean_search_text and not date_sort:
         normalized_search_text = normalize_search_text_for_sql(clean_search_text)
         normalized_prefix_value = f"{normalized_search_text}%"
 
@@ -4562,8 +4628,8 @@ def search_chaos_cards_for_custom_draft_set(
         "name_desc": "cc.card_name COLLATE NOCASE DESC, cc.set_code ASC, CAST(cc.collector_number AS INTEGER) ASC, cc.collector_number ASC",
         "set_asc": "cc.set_code ASC, CAST(cc.collector_number AS INTEGER) ASC, cc.collector_number ASC, cc.card_name COLLATE NOCASE ASC",
         "set_desc": "cc.set_code DESC, CAST(cc.collector_number AS INTEGER) ASC, cc.collector_number ASC, cc.card_name COLLATE NOCASE ASC",
-        "year_newest": "CAST(SUBSTR(COALESCE(s.release_date, ''), 1, 4) AS INTEGER) DESC, cc.card_name COLLATE NOCASE ASC",
-        "year_oldest": "CAST(SUBSTR(COALESCE(s.release_date, ''), 1, 4) AS INTEGER) ASC, cc.card_name COLLATE NOCASE ASC",
+        "date_newest": f"({release_date_sql} = '') ASC, release_date DESC, cc.card_name COLLATE NOCASE ASC",
+        "date_oldest": f"({release_date_sql} = '') ASC, release_date ASC, cc.card_name COLLATE NOCASE ASC",
         "rarity_low_high": """
             CASE LOWER(COALESCE(cc.rarity, ''))
                 WHEN 'common' THEN 1
@@ -4639,7 +4705,7 @@ def search_chaos_cards_for_custom_draft_set(
             cc.card_name,
             cc.set_code,
             s.set_name,
-            s.release_date,
+            {release_date_sql} AS release_date,
             cc.collector_number,
             cc.rarity,
             cc.type_line,
@@ -4709,7 +4775,7 @@ def search_chaos_cards_for_custom_draft_set(
            AND cdsc.set_code = ?
         {where_sql}
         ORDER BY
-            already_in_set DESC,
+            {'' if date_sort else 'already_in_set DESC,'}
             {search_rank_sql}
             {sort_sql}, cc.card_uuid ASC
         LIMIT ? OFFSET ?
@@ -4871,17 +4937,18 @@ def search_chaos_cards_for_custom_draft_import_list(set_code, import_items, limi
 
     conn = get_db_connection()
     cursor = conn.cursor()
+    release_date_sql = prepare_card_search_release_dates(conn)
 
     result_rows = []
     seen_card_uuids = set()
 
-    base_select_sql = """
+    base_select_sql = f"""
         SELECT
             cc.card_uuid,
             cc.card_name,
             cc.set_code,
             s.set_name,
-            s.release_date,
+            {release_date_sql} AS release_date,
             cc.collector_number,
             cc.rarity,
             cc.type_line,
@@ -4956,7 +5023,7 @@ def search_chaos_cards_for_custom_draft_import_list(set_code, import_items, limi
             {where_sql}
             ORDER BY
                 already_in_set DESC,
-                CAST(SUBSTR(COALESCE(s.release_date, ''), 1, 4) AS INTEGER) DESC,
+                release_date DESC,
                 cc.set_code ASC,
                 CAST(cc.collector_number AS INTEGER) ASC,
                 cc.collector_number ASC

@@ -8,6 +8,7 @@ import math
 import re
 import time
 import unicodedata
+from datetime import date
 from uuid import NAMESPACE_URL, uuid5
 from urllib.parse import urlparse
 
@@ -206,6 +207,27 @@ def records(conn, uid=None):
         known = {r['base_name'] for r in result if r.get('edition') != 'unknown'}
         result = [r for r in result if r.get('edition') != 'unknown' or r['base_name'] not in known or r['has_correction']]
     return result
+
+
+def card_release_dates(conn):
+    """Fallback dates for exact printings not yet in the Scryfall catalog."""
+    dates = {}
+    for record in records(conn):
+        released = str(record.get('release_date') or '').strip()
+        try:
+            released = date.fromisoformat(released).isoformat()
+        except ValueError:
+            continue
+        cards = [*record.get('main', []), *record.get('announced_cards', [])]
+        for slot in record.get('bonus', []):
+            for option in slot.get('options', []):
+                cards.extend(option.get('cards', []))
+        for card in cards:
+            uid = card.get('uuid')
+            if uid:
+                # A reused printing keeps its first documented release date.
+                dates[uid] = min(dates.get(uid, released), released)
+    return dates
 
 
 def validate_recipe(data):

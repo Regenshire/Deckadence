@@ -26,6 +26,7 @@ def get_or_create_simulator_tracking_code(conn, key, set_code, booster_name, boo
     from modes.chaos import build_unique_simulator_tracking_code
 
     ensure_simulator_pack_code_schema(conn)
+
     saved = conn.execute(
         "SELECT pack_tracking_code FROM tracked_chaos_packs "
         "WHERE json_extract(CASE WHEN json_valid(source_json) THEN source_json "
@@ -133,6 +134,10 @@ def ensure_simulator_schema(conn):
         );
     """)
     ensure_simulator_pack_code_schema(conn)
+    from db.precons import ensure_schema
+    ensure_schema(conn)
+    from db.misc_products import ensure_schema as ensure_misc_schema
+    ensure_misc_schema(conn)
 
 
 def import_simulator_metadata(all_sets):
@@ -191,10 +196,15 @@ def import_simulator_metadata(all_sets):
             conn.executemany('INSERT INTO simulator_boxes VALUES (?,?,?,?,?)', boxes)
             conn.executemany('INSERT INTO simulator_product_details VALUES (?,?,?,?)', details)
             conn.executemany('INSERT INTO simulator_sealed_products VALUES (?,?,?,?,?,?,?)', products)
+            from db.precons import import_precons
+            precons = import_precons(conn, all_sets)
+            from db.misc_products import import_products as import_misc_products
+            misc_products = import_misc_products(conn, all_sets)
             from db.secret_lair import import_products, sync_price_products
             import_products(conn, all_sets)
             sync_price_products(conn)
-    return {'booster_rules': len(rules), 'boxes': len(boxes), 'sealed_products': len(products)}
+    return {'booster_rules': len(rules), 'boxes': len(boxes), 'sealed_products': len(products),
+            'precons': precons, 'misc_products': misc_products}
 
 
 def get_opening(opening_id, conn=None):
@@ -253,6 +263,48 @@ def reveal_cards(opening_id, indices):
         return sorted(revealed)
 
 
+def edit_opening_cards(opening_id, payload):
+    from modes.chaos import build_added_pack_card
+    if not isinstance(payload, dict) or payload.get('action') not in {'add', 'remove'}:
+        raise ValueError('Choose Add or Remove.')
+    with closing(get_db_connection()) as conn:
+        ensure_simulator_schema(conn)
+        with conn:
+            conn.execute('BEGIN IMMEDIATE')
+            opening = get_opening(opening_id, conn)
+            if not opening:
+                raise ValueError('This opening could not be found.')
+            pack_index = payload.get('pack_index')
+            if type(pack_index) is not int or not 0 <= pack_index < len(opening['packs']):
+                raise ValueError('Choose a pack from this opening.')
+            pack = opening['packs'][pack_index]
+            revealed = set(opening['revealed'])
+            if payload['action'] == 'add':
+                card = build_added_pack_card(conn, payload, pack)
+                next_index = max(opening.get('next_card_index', 0), 1 + max(
+                    (c['index'] for p in opening['packs'] for c in p['cards']), default=-1))
+                card.update(index=next_index, finish_label='Foil' if card['sheet_is_foil'] else '',
+                            card_order=1 + max((c.get('card_order', 0) for c in pack['cards']), default=0))
+                opening['next_card_index'] = next_index + 1
+                pack['cards'].append(card)
+                revealed.add(next_index)
+            else:
+                card = next((c for c in pack['cards'] if str(c['index']) == str(payload.get('card_id'))), None)
+                if card is None:
+                    raise ValueError('This card is no longer in this pack. Refresh and try again.')
+                # Never reuse a removed identity: another tab may have an outstanding reveal.
+                opening['next_card_index'] = max(opening.get('next_card_index', 0), 1 + max(
+                    (c['index'] for p in opening['packs'] for c in p['cards']), default=-1))
+                pack['cards'].remove(card)
+                revealed.discard(card['index'])
+            pack['total_cards'] = len(pack['cards'])
+            opening['card_count'] = sum(len(p['cards']) for p in opening['packs'])
+            stored = {key: value for key, value in opening.items() if key not in {'id', 'created_at', 'revealed'}}
+            conn.execute('UPDATE simulator_openings SET payload_json=?, revealed_json=? WHERE id=?',
+                         (json.dumps(stored), json.dumps(sorted(revealed)), opening_id))
+            return get_opening(opening_id, conn)
+
+
 def list_openings(limit=30):
     with closing(get_db_connection()) as conn:
         ensure_simulator_schema(conn)
@@ -262,6 +314,7 @@ def list_openings(limit=30):
     for row in rows:
         payload = json.loads(row['payload_json'])
         result.append({'id': row['id'], 'created_at': row['created_at'], 'name': payload['name'],
+                       'product_kind': payload.get('product_kind'),
                        'pack_count': len(payload['packs']), 'card_count': payload['card_count'],
                        'revealed_count': len(json.loads(row['revealed_json']))})
     return result

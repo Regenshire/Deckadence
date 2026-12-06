@@ -1,5 +1,7 @@
 # *** CHAOS DRAFT - Generate Packs and Manage Campaigns ***
 import json
+import hashlib
+from contextlib import closing
 import os
 import random
 import re
@@ -6122,6 +6124,143 @@ def delete_tracked_packs(tracked_pack_ids, campaign_id=None):
 
     finally:
         conn.close()
+
+def pack_cards_revision(pack):
+    """Identify the exact preview/opened pack displayed in a browser tab."""
+    value = [pack.get("pack_tracking_code"), pack.get("isolation_preview_token"), pack.get("cards", [])]
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def build_added_pack_card(conn, payload, pack, image_scope_id=None):
+    card_uuid = str(payload.get("card_uuid") or "").strip()
+    row = conn.execute("SELECT * FROM chaos_cards WHERE card_uuid = ?", (card_uuid,)).fetchone()
+    if not row:
+        raise ValueError("Choose a card from the card library.")
+    row = dict(row)
+    is_foil = payload.get("is_foil") is True
+    return {
+        **{key: row.get(key) or "" for key in (
+            "card_uuid", "card_name", "set_code", "rarity", "type_line",
+            "image_url", "scryfall_id", "collector_number",
+        )},
+        "booster_name": pack.get("booster_name") or "",
+        "booster_index": int(pack.get("booster_index") or 0),
+        "sheet_name": "Added cards", "sheet_is_foil": int(is_foil),
+        "foil_type": "foil" if is_foil else "", "finish_type": "foil" if is_foil else "normal",
+        "sheet_has_balance_colors": 0, "sheet_total_weight": 0,
+        "image_scope_id": image_scope_id,
+        "is_dual_faced": bool(row.get("is_dual_faced")),
+        "promo_types": row.get("promo_types") or "[]",
+    }
+
+
+def _edit_tracked_pack_cards(conn, tracked_pack_id, payload):
+    pack_row = conn.execute("SELECT * FROM tracked_chaos_packs WHERE tracked_pack_id = ?",
+                            (tracked_pack_id,)).fetchone()
+    if not pack_row:
+        raise LookupError("Pack not found.")
+    pack = dict(pack_row)
+    if payload["action"] == "add":
+        card = build_added_pack_card(conn, payload, pack, pack.get("alternate_image_scope_id"))
+        order = conn.execute("SELECT COALESCE(MAX(card_order), 0) + 1 FROM tracked_chaos_pack_cards "
+                             "WHERE tracked_pack_id = ?", (tracked_pack_id,)).fetchone()[0]
+        fields = ("card_uuid", "card_name", "set_code", "booster_name", "booster_index", "sheet_name",
+                  "sheet_is_foil", "foil_type", "sheet_has_balance_colors", "sheet_total_weight",
+                  "rarity", "type_line", "image_url", "scryfall_id", "collector_number")
+        conn.execute("INSERT INTO tracked_chaos_pack_cards (tracked_pack_id, card_order, "
+                     + ", ".join(fields) + ") VALUES (" + ",".join("?" for _ in range(len(fields) + 2)) + ")",
+                     (tracked_pack_id, order, *(card[key] for key in fields)))
+    else:
+        entry_id = payload.get("card_id")
+        result = conn.execute("DELETE FROM tracked_chaos_pack_cards "
+                              "WHERE tracked_pack_id = ? AND tracked_pack_card_id = ?",
+                              (tracked_pack_id, entry_id))
+        if result.rowcount != 1:
+            raise LookupError("This card is no longer in this pack. Refresh the pack and try again.")
+    cards = [dict(row) | {"image_scope_id": pack.get("alternate_image_scope_id")} for row in conn.execute(
+        "SELECT * FROM tracked_chaos_pack_cards WHERE tracked_pack_id = ? ORDER BY card_order, tracked_pack_card_id",
+        (tracked_pack_id,))]
+    try:
+        source = json.loads(pack.get("source_json") or "{}")
+    except (TypeError, ValueError):
+        source = {}
+    if not isinstance(source, dict):
+        source = {}
+    source.update(cards=cards, total_cards=len(cards))
+    conn.execute("UPDATE tracked_chaos_packs SET total_cards = ?, source_json = ? WHERE tracked_pack_id = ?",
+                 (len(cards), json.dumps(source), tracked_pack_id))
+    return cards
+
+
+@isolation_operation
+def edit_pack_cards(kind, payload, tracked_pack_id=None):
+    """Edit one saved pack or the exact session preview, atomically with its count."""
+    if not isinstance(payload, dict) or payload.get("action") not in {"add", "remove"}:
+        raise ValueError("Choose Add or Remove.")
+    if kind not in {"saved", "preview", "opened"}:
+        raise ValueError("Unknown pack view.")
+    state_key = "pending_manage_pack_preview" if kind == "preview" else "pending_opened_pack"
+    with closing(get_db_connection()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        state_row = conn.execute("SELECT state_value FROM chaos_session_state WHERE state_key = ?",
+                                 (state_key,)).fetchone()
+        state = json.loads(state_row["state_value"]) if state_row else None
+        if kind != "saved":
+            if not state:
+                raise LookupError("This pack is no longer available. Open a pack and try again.")
+            validate_preview_isolation(state)
+            if payload.get("revision") != pack_cards_revision(state):
+                raise RuntimeError("This pack has changed. Refresh the pack before editing it.")
+            tracked_pack_id = state.get("tracked_pack_id") if kind == "opened" else None
+            # A basic Chaos Draft pack may have been auto-saved since it was opened.
+            if kind == "opened" and not tracked_pack_id:
+                saved = conn.execute("SELECT tracked_pack_id FROM tracked_chaos_packs WHERE pack_tracking_code = ?",
+                                     (state.get("pack_tracking_code"),)).fetchone()
+                if saved:
+                    tracked_pack_id = saved["tracked_pack_id"]
+                    saved_cards = [dict(row) for row in conn.execute(
+                        "SELECT tracked_pack_card_id, card_uuid FROM tracked_chaos_pack_cards "
+                        "WHERE tracked_pack_id = ? ORDER BY card_order, tracked_pack_card_id", (tracked_pack_id,))]
+                    if [c["card_uuid"] for c in saved_cards] != [c["card_uuid"] for c in state["cards"]]:
+                        raise RuntimeError("The saved pack has changed. Open its saved pack screen to edit it.")
+                    state["tracked_pack_id"] = tracked_pack_id
+                    state["cards"] = [{**card, "tracked_pack_card_id": saved_card["tracked_pack_card_id"]}
+                                      for card, saved_card in zip(state["cards"], saved_cards)]
+            payload = dict(payload)
+            if payload["action"] == "remove":
+                try:
+                    index = int(payload.get("card_id"))
+                except (TypeError, ValueError):
+                    raise ValueError("Choose a card to remove.")
+                if not 0 <= index < len(state.get("cards", [])):
+                    raise LookupError("This card is no longer in the pack.")
+                if tracked_pack_id:
+                    payload["card_id"] = state["cards"][index].get("tracked_pack_card_id")
+        if tracked_pack_id:
+            cards = _edit_tracked_pack_cards(conn, tracked_pack_id, payload)
+            # Keep an opened campaign pack and its print/export/save state in sync.
+            if state and state.get("tracked_pack_id") == tracked_pack_id:
+                state.update(cards=cards, total_cards=len(cards))
+            else:
+                state = None
+        else:
+            cards = list(state.get("cards") or [])
+            if payload["action"] == "add":
+                token = state.get("isolation_preview_token") or []
+                scope = cards[0].get("image_scope_id") if cards else (token[2] if len(token) == 3 else None)
+                cards.append(build_added_pack_card(conn, payload, state, scope))
+            else:
+                cards.pop(index)
+            state.update(cards=cards, total_cards=len(cards))
+        if state is not None:
+            conn.execute("UPDATE chaos_session_state SET state_value = ? WHERE state_key = ?",
+                         (json.dumps(state), state_key))
+            if state_key == "pending_opened_pack":
+                conn.execute("DELETE FROM chaos_session_state WHERE state_key = 'pending_opened_pack_pdf'")
+        return {"ok": True, "inserted": payload["action"] == "add", "total_cards": len(cards),
+                "revision": pack_cards_revision(state) if state else "",
+                "message": "Card added to pack." if payload["action"] == "add" else "Card removed from pack."}
+
 
 def get_tracked_pack_state_by_id(tracked_pack_id):
     conn = get_db_connection()

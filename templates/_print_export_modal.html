@@ -157,7 +157,7 @@
               <input type="radio" name="label_text_mode" value="pack_code" />
               {% endif %}
 
-              <span>Show Pack Code / Deck Name</span>
+              <span>{{ 'Show Package Name' if print_export_hide_pack_labels else 'Show Pack Code / Deck Name' }}</span>
             </label>
 
             <label>
@@ -315,7 +315,7 @@
               %}
             />
           </label>
-          <label class="toggle-row">
+          {% if not print_export_hide_pack_labels %}<label class="toggle-row">
             <span
               >{{ print_export_pack_label_card_label | default("Include Pack
               Label Cards") }}</span
@@ -335,6 +335,8 @@
               %}
             />
           </label>
+
+          {% else %}<input type="hidden" name="include_pack_label_cards" value="0">{% endif %}
 
           {% set no_waste_modal_enabled = print_export_defaults and
           print_export_defaults.no_wasted_space_enabled %}

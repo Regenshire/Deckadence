@@ -189,7 +189,8 @@ def get_finish_type_for_pack_card(card_entry):
 
 def enrich_pack_cards_with_prices(cards, display_prices=True, price_source=None):
     from db.market_prices import lookup_card_prices
-    entries = [dict(card) for card in cards or []]
+    from db.database import enrich_pack_card_sort_metadata
+    entries = enrich_pack_card_sort_metadata(cards)
     requests = [{"card_uuid": c.get("card_uuid"), "scryfall_id": c.get("scryfall_id"),
                  "finish": get_finish_type_for_pack_card(c)} for c in entries]
     # Page rendering uses cached values only. The browser independently requests

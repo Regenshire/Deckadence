@@ -207,7 +207,10 @@ class HolofoilStampProcessor:
             )
         )
 
-        if not security_stamp_shape:
+        # Missing preview/custom-card metadata is not evidence of no stamp.
+        # Keep explicit unsupported shapes/frames out of this detector, but
+        # confirm a missing value from the image below.
+        if security_stamp and not security_stamp_shape:
             result[
                 "holofoil_stamp"
             ] = {
@@ -216,11 +219,7 @@ class HolofoilStampProcessor:
                 "background_restored": False,
                 "normalized_box": None,
                 "skipped": True,
-                "skip_reason": (
-                    "missing_security_stamp"
-                    if not security_stamp
-                    else "unsupported_security_stamp"
-                ),
+                "skip_reason": "unsupported_security_stamp",
                 "frame_version": frame_version,
                 "security_stamp": security_stamp,
                 "processing_ms": 0.0,
@@ -230,6 +229,7 @@ class HolofoilStampProcessor:
 
         if (
             frame_version
+            and frame_version
             not in HOLOFOIL_SUPPORTED_FRAME_VERSIONS
         ):
             result[
@@ -240,11 +240,7 @@ class HolofoilStampProcessor:
                 "background_restored": False,
                 "normalized_box": None,
                 "skipped": True,
-                "skip_reason": (
-                    "unsupported_frame_version"
-                    if frame_version
-                    else "missing_frame_version"
-                ),
+                "skip_reason": "unsupported_frame_version",
                 "frame_version": frame_version,
                 "processing_ms": 0.0,
             }
@@ -271,14 +267,27 @@ class HolofoilStampProcessor:
                 )
             )
 
-        if replacement in (REPLACEMENT_DECKADANCE, "custom"):
+        detection_source = "metadata"
+        if not security_stamp_shape or not frame_version:
+            detection_source = "image"
+            visual_shape = self._infer_stamp_shape(output_image)
+            # Require an enclosed foil-sized island at the bottom center.
+            # The broad background-difference mask can also include frame
+            # lines or artwork, so it cannot establish a stamp on its own.
+            security_stamp_shape = (
+                (security_stamp_shape or visual_shape) if visual_shape else None
+            )
+
+        if not security_stamp_shape:
+            restored_image, normalized_box = output_image, None
+        elif replacement in (REPLACEMENT_DECKADANCE, "custom"):
             restored_image, normalized_box = self._replace_stamp_interior(
                 output_image, security_stamp_shape,
                 replacement=replacement, options=payload.get("holofoil_emblem_options") or {},
             )
         else:
             restored_image, normalized_box = self._restore_background(
-                output_image, security_stamp=security_stamp,
+                output_image, security_stamp=security_stamp_shape,
             )
 
         detected = (
@@ -310,6 +319,8 @@ class HolofoilStampProcessor:
             "skip_reason": "",
             "frame_version": frame_version,
             "security_stamp": security_stamp,
+            "resolved_stamp_shape": security_stamp_shape,
+            "detection_source": detection_source,
             "processing_ms": round(
                 (
                     time.perf_counter()
@@ -322,8 +333,34 @@ class HolofoilStampProcessor:
 
         return result
 
-    def _replace_stamp_interior(self, image, shape, replacement="deckadance", options=None):
-        """Keep the original frame/housing; replace only its enclosed foil island."""
+    def _infer_stamp_shape(self, image):
+        """Validate a foil contour before using missing card metadata."""
+        interior = self._find_stamp_interior(image)
+        if interior is None:
+            return None
+        mask = interior[3]
+        mask = mask.crop(mask.getbbox())
+        width, height = mask.size
+        if not 1.3 <= width / height <= 3.2:
+            return None
+        scores = []
+        for shape in (STAMP_SHAPE_OVAL, STAMP_SHAPE_TRIANGLE):
+            expected = Image.new("L", mask.size, 0)
+            draw = ImageDraw.Draw(expected)
+            if shape == STAMP_SHAPE_OVAL:
+                draw.ellipse((0, 0, width - 1, height - 1), fill=255)
+            else:
+                draw.polygon(((0, 0), (width - 1, 0), ((width - 1) / 2, height - 1)), fill=255)
+            intersection = ImageStat.Stat(ImageChops.darker(mask, expected)).sum[0]
+            union = ImageStat.Stat(ImageChops.lighter(mask, expected)).sum[0]
+            scores.append((intersection / max(1, union), shape))
+        score, shape = max(scores)
+        # A texture patch or lettering may be enclosed too; require a close
+        # oval/triangle match, allowing for scan noise and rounded corners.
+        return shape if score >= 0.80 else None
+
+    def _find_stamp_interior(self, image):
+        """Locate an enclosed foil island without requiring card metadata."""
         width, height = image.size
         roi_box = self._normalized_box_to_pixels(
             image.size, (0.44, 0.895, 0.56, 0.965),
@@ -374,7 +411,7 @@ class HolofoilStampProcessor:
                         and abs((left+right)/2 - width/2) < width*0.02):
                     candidates.append((len(points), (left, top, right, bottom), points))
         if not candidates:
-            return image, None
+            return None
         _, box, points = max(candidates, key=lambda item: item[0])
         # Follow the detected scan contour, including its asymmetric edges.
         # Fill enclosed dark print in the foil by joining each detected row.
@@ -385,6 +422,16 @@ class HolofoilStampProcessor:
             rows.setdefault(y, []).append(x)
         for y, xs in rows.items():
             draw.line((min(xs), y, max(xs), y), fill=255)
+        return roi_box, threshold, box, local_mask
+
+    def _replace_stamp_interior(self, image, shape, replacement="deckadance", options=None):
+        """Keep the original frame/housing; replace only its enclosed foil island."""
+        interior = self._find_stamp_interior(image)
+        if interior is None:
+            return image, None
+        roi_box, threshold, box, local_mask = interior
+        roi = image.crop(roi_box).convert("L")
+        width, height = image.size
         pad = max(1, round(width / 672))
         # Cover antialias fringes without replacing the outer card-frame rim.
         local_mask = local_mask.filter(ImageFilter.MaxFilter(2 * pad + 1))

@@ -1,0 +1,22 @@
+<dialog id="packageRenameDialog" class="print-package-dialog" aria-labelledby="packageRenameTitle">
+  <form data-package-rename action="{{ url_for('print_package_rename', package_id=package.package_id) }}">
+    <header><h2 id="packageRenameTitle">Rename print package</h2><button type="button" class="print-package-close" data-package-close aria-label="Close rename">×</button></header>
+    <label for="packageRenameInput">Package name<input id="packageRenameInput" name="name" maxlength="160" value="{{ package.name }}" required></label>
+    <p class="print-package-status" role="status"></p><footer><button type="button" class="action-button secondary-button" data-package-close>Cancel</button><button type="submit" class="action-button">Save name</button></footer>
+  </form>
+</dialog>
+<dialog id="packageImportDialog" class="print-package-dialog" aria-labelledby="packageImportTitle">
+  <form id="packageImportForm" action="{{ url_for('print_package_import', package_id=package.package_id) }}">
+    <header><div><h2 id="packageImportTitle">Import card list</h2><p>Paste a list or upload a text or CSV file. Quantities and specified printings are preserved.</p></div><button type="button" class="print-package-close" data-package-close aria-label="Close import">×</button></header>
+    <label for="packageImportText">Card list<textarea id="packageImportText" name="import_text" rows="7" placeholder="2 Counterspell&#10;1 Sol Ring (CMM) 396"></textarea></label>
+    <label for="packageImportFile">Or upload a file<input id="packageImportFile" name="import_file" type="file" accept=".txt,.csv,text/plain,text/csv"></label>
+    <p class="print-package-import-help">Moxfield and Archidekt text/CSV exports are supported. Without a set or collector number, the latest matching printing is selected.</p>
+    <div id="packageImportResults" class="print-package-import-results" hidden aria-live="polite"></div>
+    <p class="print-package-status" role="status"></p>
+    <footer><button type="button" class="action-button secondary-button" data-package-close>Cancel</button><button type="submit" class="action-button secondary-button">Preview list</button><button type="button" class="action-button" id="packageImportAdd" disabled>Add cards</button></footer>
+  </form>
+</dialog>
+<dialog id="packageHistoryDialog" class="print-package-dialog" aria-labelledby="packageHistoryTitle">
+  <header><h2 id="packageHistoryTitle">Package history</h2><button type="button" class="print-package-close" data-package-close aria-label="Close history">×</button></header>
+  <ol class="print-package-history">{% for event in package.history %}<li><span>{{ event.message }}</span><time datetime="{{ event.created_at }}">{{ event.created_at[:16]|replace('T', ' ') }} UTC</time></li>{% endfor %}</ol>
+</dialog>

@@ -97,6 +97,7 @@
     poolLimit = 24,
     poolRevision = 0,
     sidebarFrame = 0,
+    priceSortDirty = false,
     saveTimer = 0,
     saving = false;
   const pendingSaves = new Map(),
@@ -171,6 +172,11 @@
   };
   const shownCards = () => cards().filter((c) => revealed.has(c.index));
   const currentPack = () => opening?.packs[packIndex];
+  const productUnit = (p = selected) => p?.product_kind === "misc" ? "product" : p?.product_kind === "precon" ? "deck" : "pack";
+  const productUnitTitle = (p = selected) => {
+    const unit = productUnit(p);
+    return unit[0].toUpperCase() + unit.slice(1);
+  };
   const combinedOpening = () =>
     Boolean(opening) &&
     (opening.box_id
@@ -219,7 +225,10 @@
     ])
       $(id).disabled = value;
     $("skipAnimation").hidden = !value || !animationController;
-    if (!value && opening) updateNavigation();
+    if (!value && opening) {
+      updateNavigation();
+      refreshPriceSort();
+    }
   }
   function setOpenLabel() {
     $("openAllButton").hidden = Boolean(opening || boxId) || quantity <= 1;
@@ -239,15 +248,15 @@
       ) ?? -1;
     $("openButton").querySelector("span").textContent = opening
       ? currentPack().cards.some((c) => !revealed.has(c.index))
-        ? "Reveal this pack"
+        ? `Reveal this ${productUnit(opening)}`
         : unopened >= 0
-          ? "Open next pack"
+          ? `Open next ${productUnit(opening)}`
           : "Open another"
       : boxId
         ? "Open product"
         : quantity > 1
-          ? "Open first pack"
-          : selected?.product_kind === "secret_lair" ? "Open drop" : "Open pack";
+          ? `Open first ${productUnit()}`
+          : selected?.product_kind === "secret_lair" ? "Open drop" : `Open ${productUnit()}`;
   }
   // *** PRODUCT SELECTION - Choose a Product and Opening Size ***
   function updateProduct() {
@@ -269,6 +278,23 @@
     if (selected.product_kind === "secret_lair")
       $("productDescription").textContent = selected.unavailable_reason ||
         `${quantity} Secret Lair${quantity === 1 ? "" : "s"} · ${selected.min_cards === selected.max_cards ? selected.min_cards : selected.min_cards + "–" + selected.max_cards} cards each`;
+    if (selected.product_kind === "precon")
+      $("productDescription").textContent = `${quantity} deck${quantity === 1 ? "" : "s"} · ${selected.min_cards} cards per deck · ${selected.expansion_name}`;
+    if (selected.product_kind === "misc")
+      $("productDescription").textContent = `${quantity} product${quantity === 1 ? "" : "s"} · ${selected.contents_summary} each`;
+    const layoutLabel = selected.product_kind === "misc" ? "Product Contents" : selected.product_kind === "precon" ? "Deck Contents" : "Pack Layout";
+    $("packLayoutButton").lastChild.textContent = " " + layoutLabel;
+    $("layoutTitle").textContent = layoutLabel;
+    $("packArtworkButton").setAttribute("aria-label", `Open selected ${productUnit()}`);
+    root.querySelector('.sim-layout-intro').textContent = selected.product_kind === "misc"
+      ? "Browse the included collections and booster pools. Counts show cards per product. Fixed cards keep their quantities and finishes; boosters are randomized. Tokens, display cards and packaged extras are not included."
+      : selected.product_kind === "precon"
+      ? "Browse the fixed decklist by section. Quantities include repeated cards. Tokens, display cards and packaged extras are not included."
+      : "Select a slot to see the cards it can contain. Counts show cards per pack; chance shows how often the slot appears.";
+    root.querySelector('.sim-dialog-footnote').textContent = selected.product_kind === "misc"
+      ? "All included cards open together as one product. Booster slot counts may vary between openings."
+      : selected.product_kind === "precon" ? "Each opening contains the fixed decklist shown above."
+      : "Some slots replace others, so their counts may not add up to the pack size.";
     window.DeckadenceSealedEffects?.setBox(
       $("packArtworkButton"),
       Boolean(box),
@@ -300,7 +326,7 @@
     $("openedCards").hidden = true;
     $("saveButton").hidden = true;
     $("simulatorPrintExport").hidden = true;
-    $("openingHeading").textContent = "Ready to crack a pack?";
+    $("openingHeading").textContent = selected?.product_kind === "misc" ? "Ready to open a product?" : selected?.product_kind === "precon" ? "Ready to open a deck?" : "Ready to crack a pack?";
     $("singlePackSummary").textContent = "";
     $("showAllCards").checked = false;
     const u = new URL(location.href);
@@ -324,7 +350,7 @@
       if (rev !== selectionRevision) return;
       candidate = full;
       $("openingSize").replaceChildren(
-        option("packs", full.product_kind === "secret_lair" ? "Secret Lairs" : "Packs"),
+        option("packs", full.product_kind === "secret_lair" ? "Secret Lairs" : productUnitTitle(full) + "s"),
         ...full.boxes.map((b) => option(b.id, b.name)),
       );
       if (selected && productKey(selected) === productKey(full) && boxId)
@@ -347,6 +373,9 @@
     $("quantityField").hidden = Boolean(box);
     $("individualBoxChoice").hidden = !box;
     $("packQuantity").disabled = Boolean(box);
+    $("packQuantity").max = ["precon", "misc"].includes(candidate?.product_kind) ? Math.min(36, Math.floor(3000 / candidate.max_cards)) : 36;
+    if (Number($("packQuantity").value) > Number($("packQuantity").max))
+      $("packQuantity").value = $("packQuantity").max;
     $("useProduct").disabled = !candidate || candidate.unavailable || Boolean(box?.unavailable_reason);
     $("selectionSummary").textContent =
       box?.unavailable_reason ||
@@ -359,14 +388,19 @@
             )
             .join(" · ")
         : candidate
-          ? `${candidate.min_cards === candidate.max_cards ? candidate.min_cards : candidate.min_cards + "–" + candidate.max_cards} cards per ${candidate.product_kind === "secret_lair" ? "Secret Lair" : "pack"}.`
+          ? `${candidate.min_cards === candidate.max_cards ? candidate.min_cards : candidate.min_cards + "–" + candidate.max_cards} cards per ${candidate.product_kind === "secret_lair" ? "Secret Lair" : productUnit(candidate)}.`
           : "");
     if (candidate?.bonus_summary)
       $("selectionSummary").textContent += " " + candidate.bonus_summary;
+    if (candidate?.product_kind === "precon")
+      $("selectionSummary").textContent += " Fixed decklist; tokens, display cards and packaged extras are not included.";
+    if (candidate?.product_kind === "misc")
+      $("selectionSummary").textContent += ` ${candidate.contents_summary}. Opens together as one collection; tokens, display cards and packaged extras are not included.`;
   }
   function matchesProductType(p) {
     const type = $("boosterFilter").value;
-    return p.product_kind === "secret_lair" ? type === "secret_lair" : !type || p.booster_name === type;
+    if (p.product_kind === "secret_lair") return type === "secret_lair";
+    return !type || (["precon", "misc"].includes(p.product_kind) ? type === p.product_kind : p.booster_name === type);
   }
   function releaseLabel(p) {
     if (!p.release_date) return "Release date to be announced";
@@ -385,7 +419,7 @@
       $("selectionName").textContent = "Choose a product";
       $("selectionType").textContent = "";
       $("selectionArt").src = "/static/img/pack_art/_fallback/booster_default.png";
-      $("openingSize").replaceChildren(option("packs", secretLair ? "Secret Lairs" : "Packs"));
+      $("openingSize").replaceChildren(option("packs", secretLair ? "Secret Lairs" : productUnitTitle({product_kind: $("boosterFilter").value}) + "s"));
       updateSelectionSize();
     }
     renderProducts();
@@ -399,7 +433,7 @@
       (p) =>
         matchesProductType(p) &&
         terms.every((t) =>
-          (p.set_name + " " + p.set_code + " " + p.label + " " + p.release_date)
+          (p.set_name + " " + p.set_code + " " + p.label + " " + p.release_date + " " + (p.expansion_name || "") + (p.product_kind === "precon" ? " precon decks" : ""))
             .toLowerCase()
             .includes(t),
         ),
@@ -434,7 +468,7 @@
           node("div", p.set_name, "campaign-add-pack-search-title"),
           node(
             "div",
-            `${p.label} · ${p.product_kind === "secret_lair" ? releaseLabel(p) : p.set_code + " · " + (p.release_date?.slice(0, 4) || "")}`,
+            `${p.label} · ${p.product_kind === "secret_lair" ? releaseLabel(p) : (p.expansion_name || p.set_code) + " · " + (p.release_date?.slice(0, 4) || "")}`,
             "campaign-add-pack-search-meta",
           ),
         );
@@ -512,7 +546,7 @@
     if (!openRequest || openRequest.fingerprint !== fingerprint)
       openRequest = { fingerprint, id: uuid() };
     setBusy(true);
-    status("Opening your packs…");
+    status(`Opening your ${productUnit()}s…`);
     try {
       const result = await api(
         "open",
@@ -560,7 +594,7 @@
     $("saveButton").hidden = false;
     $("simulatorPrintExport").hidden = false;
     if (!fresh) $("packStage").hidden = true;
-    $("openingHeading").textContent = result.product_kind === "secret_lair" ? "Drop contents" : "Pack contents";
+    $("openingHeading").textContent = result.product_kind === "secret_lair" ? "Drop contents" : productUnitTitle(result) + " contents";
     const url = new URL(location.href);
     url.searchParams.set("opening", result.id);
     history.replaceState(null, "", url);
@@ -574,6 +608,7 @@
         set_code: result.set_code,
         booster_name: result.booster_name,
         set_name: result.name,
+        product_kind: result.product_kind,
         label: "Saved opening",
         image_src: result.product_image_src,
         boxes: [],
@@ -587,7 +622,7 @@
       $("productName").textContent = result.name;
       $("productType").textContent = "Saved opening";
       $("productDescription").textContent =
-        result.packs.length + " saved packs";
+        result.packs.length + ` saved ${productUnit(result)}s`;
       $("packArtwork").src = result.product_image_src;
     }
     if (!fresh) {
@@ -612,14 +647,19 @@
       ...opening.packs.map((p, i) =>
         option(
           i,
-          `Pack ${i + 1} of ${opening.packs.length} · ${p.label || p.booster_name.replaceAll("-", " ")}`,
+          `${productUnitTitle(opening)} ${i + 1} of ${opening.packs.length} · ${p.name || p.label || p.booster_name.replaceAll("-", " ")}`,
         ),
       ),
     );
     $("packPosition").value = packIndex;
+    $("packPosition").setAttribute("aria-label", productUnitTitle(opening) + " to view");
+    $("previousPack").setAttribute("aria-label", "Previous " + productUnit(opening));
+    $("nextPack").setAttribute("aria-label", "Next " + productUnit(opening));
     $("previousPack").disabled = busy || packIndex === 0;
     $("nextPack").disabled = busy || packIndex === opening.packs.length - 1;
     $("openRest").hidden = cards().every((c) => revealed.has(c.index));
+    $("openRest").textContent = `Open remaining ${productUnit(opening)}s`;
+    $("revealPack").textContent = `Reveal this ${productUnit(opening)}`;
     $("allCardsLabel").hidden = combinedOpening() || opening.packs.length === 1;
     const summaryCards = (combinedOpening() ? cards() : currentPack().cards).filter(includeRarity);
     const shown = summaryCards.filter((c) => revealed.has(c.index));
@@ -641,22 +681,24 @@
     return list;
   }
   function sortCards(list) {
-    const sort = $("cardSort").value,
-      rarities = { mythic: 0, rare: 1, uncommon: 2, common: 3 };
-    if (sort === "price")
-      list.sort((a, b) => (price(b) ?? -1) - (price(a) ?? -1));
-    if (sort === "name")
-      list.sort((a, b) => a.card_name.localeCompare(b.card_name));
-    if (sort === "rarity")
-      list.sort(
-        (a, b) => (rarities[a.rarity] ?? 9) - (rarities[b.rarity] ?? 9),
-      );
-    return list;
+    const mode = $("cardSort").value;
+    const data = new Map(list.map(card => [card, {...card, price: price(card)}]));
+    return list.sort((a, b) => window.DeckadenceCardSorting.compare(mode,
+      data.get(a), data.get(b)));
+  }
+  function refreshPriceSort() {
+    if (!priceSortDirty || busy || root.classList.contains("is-opening") || !opening) return;
+    priceSortDirty = false;
+    if (window.DeckadenceCardSorting.isPrice($("cardSort").value)) {
+      orderedPacks.clear();
+      renderPack();
+    }
   }
   async function prepareSortPrices(pack) {
     if (
       source === "none" ||
-      $("cardSort").value !== "price" ||
+      !pack?.cards?.length ||
+      !window.DeckadenceCardSorting.isPrice($("cardSort").value) ||
       orderedPacks.has(pack) ||
       pack.cards.every((c) => typeof price(c) === "number")
     )
@@ -664,23 +706,26 @@
     const controller = new AbortController(),
       timer = setTimeout(() => controller.abort(), 2500);
     try {
-      const response = await fetch("/api/card-prices", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          cards: pack.cards.map((c) => ({
-            card_uuid: c.card_uuid,
-            finish: c.finish_type,
-          })),
-        }),
-        signal: controller.signal,
-      });
-      if (!response.ok) return;
-      const result = await response.json();
-      if (result.ok && Array.isArray(result.cards))
-        result.cards.forEach((c) =>
-          quotes.set(`${c.card_uuid}:${c.finish}`, c.prices),
-        );
+      const unique = [...new Map(pack.cards.map(card => [key(card), card])).values()];
+      for (let start = 0; start < unique.length; start += 1000) {
+        const response = await fetch("/api/card-prices", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            cards: unique.slice(start, start + 1000).map((c) => ({
+              card_uuid: c.card_uuid,
+              finish: c.finish_type,
+            })),
+          }),
+          signal: controller.signal,
+        });
+        if (!response.ok) return;
+        const result = await response.json();
+        if (result.ok && Array.isArray(result.cards))
+          result.cards.forEach((c) =>
+            quotes.set(`${c.card_uuid}:${c.finish}`, c.prices),
+          );
+      }
     } catch (_) {
       /* An unavailable quote leaves its card in stable pack order. */
     } finally {
@@ -714,6 +759,20 @@
     updateNavigation();
     renderSidebar();
   }
+  window.DeckadencePackEditor.create({
+    url: "/api/pack-simulator/cards", root: $("previewCards"),
+    canEdit: () => Boolean(opening) && !busy,
+    getPayload: () => ({opening_id: opening.id, pack_index: packIndex}),
+    getRemovePayload: card => ({pack_index: Number(card.dataset.packIndex)}),
+    onChange: result => {
+      opening = result.opening;
+      const valid = new Set(cards().map(c => c.index));
+      revealed = new Set([...revealed, ...opening.revealed].filter(index => valid.has(index)));
+      orderedPacks.clear();
+      store("reveals." + opening.id, [...revealed]);
+    },
+    refresh: () => {renderPack(); rememberOpening();},
+  });
   function cardTile(card, shown, inPool = false) {
     const tile = node("article", undefined, "chaos-pack-inline-card");
     if (shown) {
@@ -722,6 +781,10 @@
       tile.dataset.cardName = card.card_name;
     }
     tile.dataset.cardIndex = card.index ?? "";
+    if (shown && !inPool) {
+      tile.dataset.packCardId = card.index;
+      tile.dataset.packIndex = opening.packs.findIndex(pack => pack.cards.some(c => c.index === card.index));
+    }
     const wrap = node("div", undefined, "chaos-pack-inline-image-wrap"),
       b = node(
         "button",
@@ -778,6 +841,8 @@
       );
     name.title = shown ? card.card_name : "";
     const meta = node("div", undefined, "chaos-pack-inline-meta-row");
+    if (inPool && card.quantity)
+      meta.append(node("span", `×${card.quantity} included`, "sim-small"));
     if (inPool && card.odds && Number.isFinite(card.draw_chance))
       meta.append(node("span", `${(card.draw_chance * 100).toFixed(2)}% · ${card.odds === "estimated" ? "estimate" : "source distribution"}`, "sim-small"));
     if (shown) {
@@ -945,7 +1010,7 @@
     orderedPacks.clear();
     setBusy(true);
     try {
-      await prepareSortPrices(currentPack());
+      await prepareSortPrices(combinedOpening() || $("showAllCards").checked ? {cards: cards()} : currentPack());
       renderPack();
     } finally {
       setBusy(false);
@@ -1113,11 +1178,14 @@
   }
   root.addEventListener("deckadence:prices", (event) => {
     if (!opening) return;
+    const k = `${event.target.dataset.priceCardUuid}:${event.target.dataset.priceFinish}`;
+    const previousPrice = window.DeckadencePrices.select(quotes.get(k), source).price;
     quotes.set(
       `${event.target.dataset.priceCardUuid}:${event.target.dataset.priceFinish}`,
       event.detail,
     );
-    const k = `${event.target.dataset.priceCardUuid}:${event.target.dataset.priceFinish}`;
+    if (previousPrice !== window.DeckadencePrices.select(event.detail, source).price)
+      priceSortDirty = true;
     const recent = recentReveals.get(k);
     if (recent && performance.now() - recent.at < 800) {
       const card = currentPack().cards.find((c) => key(c) === k);
@@ -1126,6 +1194,7 @@
     if (!sidebarFrame)
       sidebarFrame = requestAnimationFrame(() => {
         sidebarFrame = 0;
+        refreshPriceSort();
         renderSidebar();
       });
   });
@@ -1211,7 +1280,7 @@
     const result = sealed.get(sealedKey(t.p, t.box)),
       quote = window.DeckadencePrices.select(result?.prices, source);
     $("sealedPrice").textContent =
-      `${t.box ? "Box" : "Pack"} ${source === "manapool" ? "market" : "price"} · ${money(quote?.price)}`;
+      `${t.box ? "Box" : productUnitTitle(opening || selected)} ${source === "manapool" ? "market" : "price"} · ${money(quote?.price)}`;
     $("sealedPrice").title =
       Object.entries(result?.prices || {})
         .map(([v, q]) => `${vendors[v]}: ${money(q.price)}`)
@@ -1428,7 +1497,7 @@
       ? "This box"
       : combinedOpening()
         ? "This batch"
-        : "This pack";
+        : "This " + productUnit(opening || selected);
     const target = sealedTarget(),
       product = sealed.get(sealedKey(target.p, target.box));
     $("detailsProduct").textContent = opening
@@ -1436,7 +1505,7 @@
       : selected.set_name + " · " + selected.label;
     $("sealedPriceHeading").textContent = target.box
       ? "Current box prices"
-      : "Current pack prices";
+      : `Current ${productUnit(opening || selected)} prices`;
     if (
       opening &&
       ($("valueScope").value === "opening" || combinedOpening()) &&
@@ -1446,7 +1515,7 @@
     )
       $("sealedPriceHeading").textContent = target.box
         ? "Box price totals"
-        : "Pack price totals";
+        : productUnitTitle(opening) + " price totals";
     $("sealedValues").replaceChildren(
       ...Object.entries(vendors).map(([v, label]) => {
         const q = product?.prices[v],
@@ -1488,7 +1557,7 @@
       list = summary.list,
       expected = summary.expected;
     $("detailStats").textContent =
-      `${summary.packCount} pack${summary.packCount === 1 ? "" : "s"} · ${list.length} / ${expected} cards revealed` + raritySummary(list);
+      `${summary.packCount} ${productUnit(opening)}${summary.packCount === 1 ? "" : "s"} · ${list.length} / ${expected} cards revealed` + raritySummary(list);
     $("marketValues").replaceChildren(
       ...Object.entries(vendors).map(([v, label]) => {
         const values = pullValues(list, v),
@@ -1771,7 +1840,7 @@
           text.append(
             node(
               "small",
-              `${saved.pack_count} packs · ${saved.revealed_count}/${saved.card_count} revealed · ${new Date(saved.created_at * 1000).toLocaleString()}`,
+              `${saved.pack_count} ${productUnit(saved)}${saved.pack_count === 1 ? "" : "s"} · ${saved.revealed_count}/${saved.card_count} revealed · ${new Date(saved.created_at * 1000).toLocaleString()}`,
             ),
           );
           b.append(text, node("span", "→"));
@@ -1943,9 +2012,9 @@
   function rebuildProductFilter() {
     const current = $("boosterFilter").value;
     $("boosterFilter").replaceChildren(option("", "All products"),
-      ...[...new Map(catalog.filter((p) => p.product_kind !== "secret_lair")
+      ...[...new Map(catalog.filter((p) => !["secret_lair", "precon", "misc"].includes(p.product_kind))
         .map((p) => [p.booster_name, p.label]))].map(([v, label]) => option(v, label)),
-      option("secret_lair", "Secret Lair"));
+      option("precon", "Precon Decks"), option("misc", "Misc Products"), option("secret_lair", "Secret Lair"));
     $("boosterFilter").value = current;
   }
   async function reloadCatalog() {

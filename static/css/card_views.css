@@ -679,3 +679,17 @@
     0 0 0 3px rgba(59, 130, 246, 0.95),
     0 0 18px rgba(59, 130, 246, 0.48);
 }
+/* Compact add-card controls on every pack contents toolbar. */
+:is(#campaignPackDetailScreen, #basicPackDetailScreen) .chaos-pack-view-header-actions .action-button[data-pack-add-cards],
+.chaos-pack-view-header-actions .action-button[data-pack-add-cards],
+.action-button[data-pack-add-cards] {
+    width: 40px;
+    min-width: 40px;
+    height: 40px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+.action-button[data-pack-add-cards][hidden] { display: none; }
