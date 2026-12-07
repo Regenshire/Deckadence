@@ -18,9 +18,11 @@ def register_print_package_routes(app, services):
                 return jsonify(ok=False, message=str(exc)), 404
             except ValueError as exc:
                 return jsonify(ok=False, message=str(exc)), 400
+            except RuntimeError as exc:
+                return jsonify(ok=False, message=str(exc)), 409
             except sqlite3.Error:
                 app.logger.exception('Print package operation failed')
-                return jsonify(ok=False, message='Could not save the print package. Please try again.'), 503
+                return jsonify(ok=False, message='Could not save the custom print run. Please try again.'), 503
         return wrapped
 
     def body():
@@ -70,6 +72,13 @@ def register_print_package_routes(app, services):
         storage.delete_package(package_id)
         return jsonify(ok=True, view_url=url_for('print_packages_index'))
 
+    @app.post('/print-packages/<int:package_id>/copy')
+    @api_errors
+    def print_package_copy(package_id):
+        copied_id = storage.copy_package(package_id)
+        return jsonify(ok=True, package_id=copied_id,
+                       view_url=url_for('print_package_detail', package_id=copied_id))
+
     @app.post('/print-packages/<int:package_id>/cards')
     @api_errors
     def print_package_cards(package_id):
@@ -83,7 +92,7 @@ def register_print_package_routes(app, services):
         else:
             raise ValueError('Choose Add or Remove.')
         return jsonify(ok=True, inserted=action=='add', total_cards=storage.get_package(package_id)['total_cards'],
-                       message='Card added to print package.' if action=='add' else 'Card removed from print package.')
+                       message='Card added to custom print run.' if action=='add' else 'Card removed from custom print run.')
 
     @app.get('/print-packages/<int:package_id>/cards/<int:card_id>/printings')
     @api_errors
@@ -91,7 +100,7 @@ def register_print_package_routes(app, services):
         package = storage.get_package(package_id)
         card = next((c for c in package['cards'] if c['print_package_card_id']==card_id), None)
         if not card:
-            raise LookupError('Card not found in this print package.')
+            raise LookupError('Card not found in this custom print run.')
         with closing(get_db_connection()) as conn:
             rows = conn.execute('''SELECT cc.*, s.release_date, NULL AS sort_price,
                 CASE WHEN cc.card_uuid=? THEN 1 ELSE 0 END AS already_in_set
@@ -157,7 +166,7 @@ def register_print_package_routes(app, services):
     def print_package_print(package_id):
         package = package_or_404(package_id)
         if not package['cards']:
-            return 'Add cards to this print package before printing.', 400
+            return 'Add cards to this custom print run before printing.', 400
         if request.method == 'POST':
             services['set_request_print_export_overrides_from_form'](request.form, default_label_text=package['name'])
         g.print_export_include_pack_label_cards_override = False
@@ -173,7 +182,7 @@ def register_print_package_routes(app, services):
     def print_package_export_images(package_id):
         package = package_or_404(package_id)
         if not package['cards']:
-            return 'Add cards to this print package before exporting.', 400
+            return 'Add cards to this custom print run before exporting.', 400
         services['set_request_print_export_overrides_from_form'](request.form, default_label_text=package['name'])
         g.print_export_include_pack_label_cards_override = False
         try:

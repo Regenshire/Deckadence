@@ -10,6 +10,12 @@ Deckadence is a self-hosted local web application for creating, managing, printi
 
 Deckadence runs on your own PC and opens in a web browser. Your Deckadence database, settings, custom sets, decks, cached images, and generated files are stored locally with the application. No account or hosted Deckadence service is required. You can also open Deckadence from a phone, tablet, or another computer on the same local network.
 
+## Version 3.4.2: Custom Print Run
+
+Renamed Print Packages to **Custom Print Run**, with a **Custom Print** page styled to match the other card management pages. Saved runs now have Open, Copy, and Delete controls. Copies preserve card order, quantities, finishes, and independent isolated artwork choices.
+
+Added two US Letter portrait options to Card Print templates. **US Letter - Vertical - 9 Card** uses a centered 3 x 3 layout with standard 63 x 88 mm cards and 0.5 mm bleed. **US Letter - Vertical - 9 Card - Die Cut - No Space** matches the A4 No Space layout's 2 mm bleed, compact spacing, dashed row cuts, and side alignment guides, leaving 6.45 mm side margins and 1.66 mm top/bottom margins around the bleed.
+
 ## Version 3.4.1: Cutting Templates and PDF Corners
 
 Corrected the A4 9-card cutting templates to **Vertical** and the Letter 8-card cutting template to **Horizontal**, including their download filenames.
@@ -181,8 +187,8 @@ python3 -m PyInstaller --noconfirm --clean \
 
 python3 -B update_system.py package \
   --root .dev_prompts/ai_work/release-dist/Deckadence \
-  --output .dev_prompts/ai_work/Deckadence_v3.4.1_macOS_arm64.zip \
-  --version 3.4.1 --platform macos-arm64
+  --output .dev_prompts/ai_work/Deckadence_v3.4.2_macOS_arm64.zip \
+  --version 3.4.2 --platform macos-arm64
 ```
 
 For Linux, use `--platform linux-x86_64` and an archive ending in `_Linux_x86_64.tar.gz`. For Windows, use `--platform windows-x86_64` and `_Windows.zip`. Change the version for each release. The packager rejects unexpected files in the release folder to prevent shipping user data, and creates:

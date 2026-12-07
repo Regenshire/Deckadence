@@ -13282,7 +13282,7 @@ def image_isolation_template_context():
 def enable_alternate_image_isolation(owner_kind, owner_id):
     if owner_kind not in {"deck", "set", "print_package"}:
         raise ValueError(
-            "Isolation can be enabled only for a deck, custom set, or print package."
+            "Isolation can be enabled only for a deck, custom set, or custom print run."
         )
 
     if request.headers.get("X-Requested-With") != "XMLHttpRequest":
@@ -13314,7 +13314,7 @@ def enable_alternate_image_isolation(owner_kind, owner_id):
 @isolation_operation
 def disable_alternate_image_isolation(owner_kind, owner_id):
     if owner_kind not in {"deck", "set", "print_package"}:
-        raise ValueError("Isolation can be changed only for a deck, custom set, or print package.")
+        raise ValueError("Isolation can be changed only for a deck, custom set, or custom print run.")
 
     if request.headers.get("X-Requested-With") != "XMLHttpRequest":
         raise ValueError("Use the confirmation control to change isolation.")

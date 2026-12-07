@@ -1,7 +1,7 @@
 {# *** PACK DETAILS - Saved Pack Cards *** #}
-{% extends "base.html" %} {% block title %}Deckadence - {{ 'Print Package' if pack.is_print_package else 'Pack' }} {{
+{% extends "base.html" %} {% block title %}Deckadence - {{ 'Custom Print Run' if pack.is_print_package else 'Pack' }} {{
 pack.name if pack.is_print_package else pack.pack_tracking_code }}{% endblock %} {% block page_styles %}
-{% if pack.is_print_package %}<link rel="stylesheet" href="{{ url_for('static', filename='css/print_packages.css', v='quantity-isolation-1') }}">{% endif %}
+{% if pack.is_print_package %}<link rel="stylesheet" href="{{ url_for('static', filename='css/print_packages.css', v='custom-print-2') }}">{% endif %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/card_search_theme.css', v='card-back-picker-1') }}">
 <link
   rel="stylesheet"
@@ -35,12 +35,12 @@ pack.name if pack.is_print_package else pack.pack_tracking_code }}{% endblock %}
   data-pack-display-name="{{ pack.pack_display_name }}"
   data-pack-edit-url="{{ pack_edit_url }}"
   data-pack-edit-revision="{{ pack_edit_revision }}"
-  data-card-collection-label="{{ 'print package' if pack.is_print_package else 'pack' }}"
+  data-card-collection-label="{{ 'custom print run' if pack.is_print_package else 'pack' }}"
 >
   <div class="page-panel chaos-pack-view-header-panel">
     <div class="chaos-pack-view-header-top">
       <div class="chaos-pack-view-header-copy">
-        <div class="pack-eyebrow">{{ 'CARDS / PRINT PACKAGE' if pack.is_print_package else ('CHAOS DRAFT / PACK PREVIEW' if pack.is_preview else 'CHAOS DRAFT / SAVED PACK') }}</div>
+        <div class="pack-eyebrow">{{ 'CARDS / CUSTOM PRINT RUN' if pack.is_print_package else ('CHAOS DRAFT / PACK PREVIEW' if pack.is_preview else 'CHAOS DRAFT / SAVED PACK') }}</div>
         <h1 class="page-title">{{ pack.pack_display_name }}</h1>
         <p class="page-subtitle">
           {% if pack.is_print_package %}
@@ -68,7 +68,8 @@ pack.name if pack.is_print_package else pack.pack_tracking_code }}{% endblock %}
         {% if pack.is_print_package %}
         <button type="button" class="action-button secondary-button" data-package-dialog="packageRenameDialog">Rename</button>
         <button type="button" class="action-button secondary-button" data-package-dialog="packageHistoryDialog">History</button>
-        <button type="button" class="action-button secondary-button" data-package-delete="{{ url_for('print_package_delete', package_id=pack.package_id) }}">Delete</button>
+        <button type="button" class="action-button secondary-button" data-package-copy="{{ url_for('print_package_copy', package_id=pack.package_id) }}"><i class="fa-regular fa-copy" aria-hidden="true"></i> Copy run</button>
+        <button type="button" class="action-button secondary-button print-package-delete" data-package-delete="{{ url_for('print_package_delete', package_id=pack.package_id) }}" data-package-delete-name="{{ pack.name }}"><i class="fa-solid fa-trash-can" aria-hidden="true"></i> Delete</button>
         {% elif not pack.is_preview %}
 
         <a
@@ -84,7 +85,7 @@ pack.name if pack.is_print_package else pack.pack_tracking_code }}{% endblock %}
   </div>
   <div class="pack-card-toolbar chaos-pack-view-header-actions">
     {% if pack.is_print_package %}<button type="button" class="action-button secondary-button" data-package-dialog="packageImportDialog"><i class="fa-solid fa-file-import" aria-hidden="true"></i> Import list</button>{% endif %}
-    <button type="button" id="packAnalysisButton" class="action-button secondary-button chaos-pack-view-back-button" aria-label="{{ 'Print Package Analysis' if pack.is_print_package else 'Pack Analysis' }}">
+    <button type="button" id="packAnalysisButton" class="action-button secondary-button chaos-pack-view-back-button" aria-label="{{ 'Custom Print Run Analysis' if pack.is_print_package else 'Pack Analysis' }}">
       <i class="fa-solid fa-chart-column" aria-hidden="true"></i> Analysis
     </button>
     <label class="chaos-card-size-control" for="packDetailSortSelect">
@@ -134,7 +135,7 @@ pack.name if pack.is_print_package else pack.pack_tracking_code }}{% endblock %}
             class="action-button secondary-button chaos-export-main-button"
             data-export-format="archidekt"
           >
-            Copy
+            {{ 'Copy list' if pack.is_print_package else 'Copy' }}
           </button>
 
           <button
@@ -184,7 +185,7 @@ pack.name if pack.is_print_package else pack.pack_tracking_code }}{% endblock %}
         </div>
 
     {% endif %}
-    <button type="button" class="action-button secondary-button" data-pack-add-cards title="Add cards to {{ 'print package' if pack.is_print_package else 'pack' }}" aria-label="Add cards to {{ 'print package' if pack.is_print_package else 'pack' }}"><i class="fa-solid fa-plus" aria-hidden="true"></i></button>
+    <button type="button" class="action-button secondary-button" data-pack-add-cards title="Add cards to {{ 'custom print run' if pack.is_print_package else 'pack' }}" aria-label="Add cards to {{ 'custom print run' if pack.is_print_package else 'pack' }}"><i class="fa-solid fa-plus" aria-hidden="true"></i></button>
     {% if not pack.is_preview %}
         {% if global_mpcfill_ready %}
         <button type="button" id="campaignPackMpcFillBestButton" class="action-button secondary-button mpcf-batch-launch" title="Auto Select MPCFill Best" aria-label="Auto Select MPCFill Best"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i></button>
@@ -195,8 +196,8 @@ pack.name if pack.is_print_package else pack.pack_tracking_code }}{% endblock %}
           type="button"
           id="campaignPackBatchUpscaleButton"
           class="action-button secondary-button imomir-batch-upscale-icon-button chaos-packs-button"
-          title="Batch Upscale {{ 'Print Package' if pack.is_print_package else 'Pack' }}"
-          aria-label="Batch Upscale all cards in this {{ 'print package' if pack.is_print_package else 'pack' }}"
+          title="Batch Upscale {{ 'Custom Print Run' if pack.is_print_package else 'Pack' }}"
+          aria-label="Batch Upscale all cards in this {{ 'custom print run' if pack.is_print_package else 'pack' }}"
         >
           <svg
             viewBox="0 0 24 24"
@@ -265,7 +266,7 @@ pack.name if pack.is_print_package else pack.pack_tracking_code }}{% endblock %}
       <span class="imomir-isolation-track" aria-hidden="true"></span>
       <span data-isolation-label aria-hidden="true">Isolation {{ 'On' if image_isolation.enabled else 'Off' }}</span>
     </button>
-    <span class="print-package-isolation-note">{{ 'Alternate image choices apply only to this print package.' if image_isolation.enabled else 'Uses shared alternate image choices. Turn on to customize this print package independently.' }}</span>
+    <span class="print-package-isolation-note">{{ 'Alternate image choices apply only to this custom print run.' if image_isolation.enabled else 'Uses shared alternate image choices. Turn on to customize this custom print run independently.' }}</span>
   </div>
   {% endif %}
   <div data-tag-filter="pack"></div>
@@ -509,7 +510,7 @@ pack.name if pack.is_print_package else pack.pack_tracking_code }}{% endblock %}
     class="imomir-card-context-menu hidden"
     aria-hidden="true"
   >
-    <button type="button" class="imomir-card-context-menu-item" data-card-context-action="remove-card">Remove from {{ 'Print Package' if pack.is_print_package else 'Pack' }}</button>
+    <button type="button" class="imomir-card-context-menu-item" data-card-context-action="remove-card">Remove from {{ 'Custom Print Run' if pack.is_print_package else 'Pack' }}</button>
     <div class="imomir-card-context-menu-divider"></div>
     <button
       type="button"
@@ -585,7 +586,7 @@ pack.name if pack.is_print_package else pack.pack_tracking_code }}{% endblock %}
       </div>
     </div>
   </div>
-  {% set print_export_subject_label = "print package" if pack.is_print_package else "pack" %}
+  {% set print_export_subject_label = "custom print run" if pack.is_print_package else "pack" %}
   {% set print_export_hide_pack_labels = pack.is_print_package %}
   {% if pack.is_preview or pack.is_print_package %} {% set
   print_export_pack_ids = [] %} {% else %} {% set print_export_pack_ids =
@@ -606,12 +607,12 @@ pack.name if pack.is_print_package else pack.pack_tracking_code }}{% endblock %}
 </div>
 
 <script src="{{ url_for('static', filename='js/print_export_modal.js', v='print-tuning-1') }}"></script>
-<script src="{{ url_for('static', filename='js/stats_modal.js', v='package-quantity-1') }}"></script>
+<script src="{{ url_for('static', filename='js/stats_modal.js', v='custom-print-2') }}"></script>
 {% include "_pack_card_editor.html" %}
 {% if pack.is_print_package %}{% include "_print_package_dialogs.html" %}{% endif %}
-<script src="{{ url_for('static', filename='js/campaign_pack_detail.js', v='pack-sort-1') }}"></script>
+<script src="{{ url_for('static', filename='js/campaign_pack_detail.js', v='custom-print-2') }}"></script>
 {% endblock %} {% block page_scripts_after_app %}
-{% if pack.is_print_package %}<script src="{{ url_for('static', filename='js/print_packages.js', v='quantity-isolation-1') }}"></script>{% endif %}
+{% if pack.is_print_package %}<script src="{{ url_for('static', filename='js/print_packages.js', v='custom-print-2') }}"></script>{% endif %}
 <script src="{{ url_for('static', filename='js/image_compare.js', v='legal-1') }}"></script>
 <script src="{{ url_for('static', filename='js/upscale_batch.js', v='source-eligibility-2') }}"></script>
 {% endblock %}

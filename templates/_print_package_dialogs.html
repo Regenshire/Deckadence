@@ -1,7 +1,7 @@
 <dialog id="packageRenameDialog" class="print-package-dialog" aria-labelledby="packageRenameTitle">
   <form data-package-rename action="{{ url_for('print_package_rename', package_id=package.package_id) }}">
-    <header><h2 id="packageRenameTitle">Rename print package</h2><button type="button" class="print-package-close" data-package-close aria-label="Close rename">×</button></header>
-    <label for="packageRenameInput">Package name<input id="packageRenameInput" name="name" maxlength="160" value="{{ package.name }}" required></label>
+    <header><h2 id="packageRenameTitle">Rename custom print run</h2><button type="button" class="print-package-close" data-package-close aria-label="Close rename">×</button></header>
+    <label for="packageRenameInput">Print run name<input id="packageRenameInput" name="name" maxlength="160" value="{{ package.name }}" required></label>
     <p class="print-package-status" role="status"></p><footer><button type="button" class="action-button secondary-button" data-package-close>Cancel</button><button type="submit" class="action-button">Save name</button></footer>
   </form>
 </dialog>
@@ -17,6 +17,6 @@
   </form>
 </dialog>
 <dialog id="packageHistoryDialog" class="print-package-dialog" aria-labelledby="packageHistoryTitle">
-  <header><h2 id="packageHistoryTitle">Package history</h2><button type="button" class="print-package-close" data-package-close aria-label="Close history">×</button></header>
+  <header><h2 id="packageHistoryTitle">Print run history</h2><button type="button" class="print-package-close" data-package-close aria-label="Close history">×</button></header>
   <ol class="print-package-history">{% for event in package.history %}<li><span>{{ event.message }}</span><time datetime="{{ event.created_at }}">{{ event.created_at[:16]|replace('T', ' ') }} UTC</time></li>{% endfor %}</ol>
 </dialog>

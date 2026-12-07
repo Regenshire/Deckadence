@@ -4,7 +4,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 
 from db.database import (get_db_connection, ensure_column_exists, ensure_isolation_storage_schema,
-                         isolation_operation, IsolationStorage)
+                         isolation_operation, IsolationStorage, clone_alternate_image_scope)
 
 
 def ensure_schema(conn):
@@ -31,7 +31,7 @@ def _now():
 def _require(conn, package_id):
     row = conn.execute('SELECT * FROM print_packages WHERE package_id=?', (package_id,)).fetchone()
     if not row:
-        raise LookupError('Print package not found.')
+        raise LookupError('Custom print run not found.')
     return dict(row)
 
 
@@ -45,7 +45,7 @@ def _record(conn, package_id, message):
 def _name(value):
     value = str(value or '').strip()
     if not value or len(value) > 160:
-        raise ValueError('Enter a package name between 1 and 160 characters.')
+        raise ValueError('Enter a print run name between 1 and 160 characters.')
     return value
 
 
@@ -99,8 +99,36 @@ def create_package(name):
         now = _now()
         package_id = conn.execute('INSERT INTO print_packages(name,created_at,updated_at) VALUES (?,?,?)',
                                   (name, now, now)).lastrowid
-        _record(conn, package_id, 'Created print package.')
+        _record(conn, package_id, 'Created custom print run.')
         return package_id
+
+
+@isolation_operation
+def copy_package(package_id):
+    """Copy a saved run and its artwork choices in one transaction."""
+    with closing(get_db_connection()) as conn, conn:
+        ensure_schema(conn)
+        conn.execute('BEGIN IMMEDIATE')
+        source = _require(conn, package_id)
+        number = 1
+        while True:
+            suffix = ' (copy)' if number == 1 else f' (copy {number})'
+            name = source['name'][:160-len(suffix)].rstrip() + suffix
+            if not conn.execute('SELECT 1 FROM print_packages WHERE name=?', (name,)).fetchone():
+                break
+            number += 1
+        scope_id = clone_alternate_image_scope(conn, source['alternate_image_scope_id'])
+        now = _now()
+        copied_id = conn.execute('''INSERT INTO print_packages
+            (name,created_at,updated_at,alternate_image_scope_id) VALUES (?,?,?,?)''',
+            (name, now, now, scope_id)).lastrowid
+        conn.execute('''INSERT INTO print_package_cards
+            (package_id,card_order,card_uuid,card_json,sheet_is_foil,foil_type)
+            SELECT ?,card_order,card_uuid,card_json,sheet_is_foil,foil_type
+            FROM print_package_cards WHERE package_id=? ORDER BY card_order,print_package_card_id''',
+            (copied_id, package_id))
+        _record(conn, copied_id, 'Copied from ' + source['name'] + '.')
+        return copied_id
 
 
 def rename_package(package_id, name):
@@ -158,7 +186,7 @@ def edit_card(package_id, card_id, action, payload, *, all_copies=False):
         row = conn.execute('SELECT * FROM print_package_cards WHERE package_id=? AND print_package_card_id=?',
                            (package_id, card_id)).fetchone()
         if not row:
-            raise LookupError('This card is no longer in this print package. Refresh and try again.')
+            raise LookupError('This card is no longer in this custom print run. Refresh and try again.')
         original = json.loads(row['card_json'])
         members = conn.execute('''SELECT print_package_card_id FROM print_package_cards
             WHERE package_id=? AND card_uuid=? AND sheet_is_foil=? AND foil_type=?

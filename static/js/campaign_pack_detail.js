@@ -3,7 +3,7 @@
   const campaignPackDetailScreen = document.getElementById(
     "campaignPackDetailScreen",
   );
-  const collectionLabel = campaignPackDetailScreen?.dataset.cardCollectionLabel === "print package" ? "Print Package" : "Pack";
+  const collectionLabel = campaignPackDetailScreen?.dataset.cardCollectionLabel === "custom print run" ? "Custom Print Run" : "Pack";
 
   const cardSizeSelect = document.getElementById("packDetailCardSizeSelect");
   const cardGrid = campaignPackDetailScreen?.querySelector(".chaos-pack-view-grid");

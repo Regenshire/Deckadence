@@ -6,7 +6,7 @@
       {Accept:"application/json", "Content-Type":"application/json"}, body:form ? data : JSON.stringify(data)});
     let result;
     try {result = await response.json();} catch (_) {throw new Error("The request could not be completed. Please try again.");}
-    if (!response.ok || !result.ok) throw new Error(result.message || "Could not save the print package.");
+    if (!response.ok || !result.ok) throw new Error(result.message || "Could not save the custom print run.");
     return result;
   }
   document.querySelectorAll('[data-package-quantity-url]').forEach(control => {
@@ -53,6 +53,8 @@
       const button = form.querySelector('[type="submit"]');
       if (button.disabled) return;
       button.disabled = true;
+      const dialog = form.closest('dialog');
+      if (dialog) dialog.dataset.busy = 'true';
       const status = form.querySelector(".print-package-status");
       status.textContent = "Saving…";
       status.dataset.error = "false";
@@ -60,7 +62,10 @@
         const result = await post(form.action, {name:new FormData(form).get("name")});
         if (result.view_url) window.location.assign(result.view_url);
         else window.location.reload();
-      } catch (error) {status.textContent = error.message; status.dataset.error = "true"; button.disabled = false;}
+      } catch (error) {
+        status.textContent = error.message; status.dataset.error = "true"; button.disabled = false;
+        if (dialog) dialog.dataset.busy = 'false';
+      }
     });
   });
   document.querySelectorAll("[data-package-dialog]").forEach(button => button.addEventListener("click", () => {
@@ -73,16 +78,30 @@
   document.querySelectorAll(".print-package-dialog").forEach(dialog => dialog.addEventListener("cancel", event => {
     if (dialog.dataset.busy === "true") event.preventDefault();
   }));
-  document.querySelectorAll("[data-package-delete]").forEach(button => button.addEventListener("click", async () => {
+  document.querySelectorAll("[data-package-copy], [data-package-delete]").forEach(button => button.addEventListener("click", async () => {
     if (button.disabled) return;
-    button.disabled = true;
+    const controls = [...button.parentElement.querySelectorAll('button')];
+    controls.forEach(control => control.disabled = true);
+    const original = button.innerHTML;
+    const copying = Boolean(button.dataset.packageCopy);
     try {
-      const confirmed = await window.iMomirConfirm.show({title:"Delete print package?",
-        message:"Delete this saved print package and its card list?", confirmText:"Delete", cancelText:"Cancel", danger:true});
-      if (!confirmed) return;
-      const result = await post(button.dataset.packageDelete, {});
+      if (!copying) {
+        const name = button.dataset.packageDeleteName;
+        const confirmed = await window.iMomirConfirm.show({title:"Delete print run?",
+          message:name ? `Delete “${name}” and its saved card list? This cannot be undone.` :
+            "Delete this saved print run and its card list? This cannot be undone.",
+          confirmText:"Delete", cancelText:"Cancel", danger:true});
+        if (!confirmed) return;
+      }
+      button.textContent = copying ? 'Copying…' : 'Deleting…';
+      button.setAttribute('aria-busy', 'true');
+      const result = await post(button.dataset.packageCopy || button.dataset.packageDelete, {});
       window.location.assign(result.view_url);
-    } catch (error) {showError(error);} finally {button.disabled = false;}
+    } catch (error) {showError(error);} finally {
+      controls.forEach(control => control.disabled = false);
+      button.innerHTML = original;
+      button.removeAttribute('aria-busy');
+    }
   }));
   document.getElementById("packageFilter")?.addEventListener("input", event => {
     const term = event.target.value.trim().toLocaleLowerCase();
@@ -146,7 +165,7 @@
       results.hidden = false;
       previewReady = result.card_count > 0;
       add.textContent = `Add ${result.card_count} ${result.unmatched.length ? "matched " : ""}cards`;
-      status.textContent = previewReady ? "Review the printings, then add them to this package." : "Correct the list and preview it again.";
+      status.textContent = previewReady ? "Review the printings, then add them to this print run." : "Correct the list and preview it again.";
     } catch (error) {status.textContent = error.message;status.dataset.error = "true";}
     finally {dialog.dataset.busy = "false";controls.forEach(el => el.disabled = false);add.disabled = !previewReady;}
   }
