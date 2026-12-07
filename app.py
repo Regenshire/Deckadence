@@ -1,6 +1,10 @@
 from update_system import guard_startup
 guard_startup()
 
+if __name__ == "__main__":
+    from runtime_lifecycle import prepare_launch
+    _launch = prepare_launch()
+
 from foil_effects import render_print_foil, normalize_print_foil_intensity
 from print_tuning import PrintTuningProcessor, preferences as print_tuning_preferences, validate_settings as validate_print_tuning
 # *** DECKADENCE - Setup the App and Handle Page Actions ***
@@ -37,7 +41,7 @@ import zipfile
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, nullcontext
 from functools import lru_cache, wraps
 from tempfile import TemporaryDirectory
 from urllib.parse import unquote, urlparse
@@ -551,7 +555,7 @@ app.secret_key = APP_SECRET_KEY
 app.add_template_global(get_card_frame_effect_options, "card_frame_effect_options")
 
 from ui.updates import register_update_routes
-from update_system import resolve_server_port
+from update_system import resolve_server_port, startup_pending
 from plugin_system.manager import any_plugin_install_running
 
 APP_SERVER_PORT = resolve_server_port(RUNTIME_BASE_DIR, APP_SERVER_PORT)
@@ -565,6 +569,9 @@ application_update_jobs = register_update_routes(
         or _isolation_maintenance_running
     ),
 )
+
+from ui.lifecycle import register_lifecycle_routes
+application_lifecycle = register_lifecycle_routes(app, application_update_jobs)
 
 from ui.backups import register_backup_routes
 
@@ -2567,7 +2574,6 @@ def inject_global_template_state():
     access_url = build_access_url()
 
     return {
-        "global_mpcfill_ready": get_plugin_status("mpcfill-browser").get("ready", False),
         "global_card_finishing_installed": get_plugin_status("card-finishing-studio").get("installed", False),
         "global_deck_art_upload_max_mb": DECK_ART_UPLOAD_MAX_BYTES / (1024 * 1024),
         "global_card_size_percentages": CARD_SIZE_PERCENTAGES,
@@ -13100,7 +13106,7 @@ def _run_isolation_maintenance():
 
 @app.before_request
 def maintain_isolated_images():
-    if (request.endpoint or "").startswith("application_updates.") or application_update_jobs.installing:
+    if (request.endpoint or "").startswith(("application_updates.", "application_lifecycle.")) or application_update_jobs.installing:
         return
     if application_backup_jobs.busy or application_backup_jobs.service.pending.exists():
         return
@@ -13666,8 +13672,7 @@ class AlternateImageEditor:
         mpcfill_key = form.get("mpcfill_key")
         notes = form.get("notes") or ""
         if mpcfill_key:
-            from plugin_system.mpcfill import require_ready, record_for, image_path
-            require_ready()
+            from plugin_system.mpcfill import record_for, image_path
             record = record_for(mpcfill_key)
             # Only a server-cached original can enter this path. Preserve the
             # full bleed original using the existing 3mm full-bleed pipeline.
@@ -40157,26 +40162,51 @@ def sets():
 from ui.print_packages import register_print_package_routes
 register_print_package_routes(app, globals())
 
-def open_startup_browser(url):
-    if (
-        not getattr(sys, "frozen", False)
-        or os.environ.get("DECKADENCE_UPDATE_TOKEN")
-        or os.environ.get("DECKADENCE_NO_BROWSER", "").strip().lower() in {"1", "true", "yes", "on"}
-    ):
-        return
-
-    def open_browser():
-        import webbrowser
-        try:
-            if not webbrowser.open(url):
-                app.logger.warning("Could not open the browser automatically. Open %s to use Deckadence.", url)
-        except Exception:
-            app.logger.warning("Could not open the browser automatically. Open %s to use Deckadence.", url, exc_info=True)
-
-    threading.Thread(target=open_browser, name="startup-browser", daemon=True).start()
+from secret_lair_sync import secret_lair_sync
 
 
-if __name__ == "__main__":
+def lifecycle_background_activity():
+    from db.market_prices import engine as card_prices
+    from db.sealed_prices import engine as sealed_prices
+    with card_prices.lock:
+        prices_busy = card_prices.mana_running or card_prices.ck_running
+    with sealed_prices.lock:
+        prices_busy = prices_busy or any(sealed_prices.running.values())
+    return prices_busy or secret_lair_sync.lock.locked() or _github_release_check_in_progress
+
+
+app.extensions.setdefault("update_activity_checks", []).append(lifecycle_background_activity)
+secret_lair_sync.admission = application_update_jobs.condition
+secret_lair_sync.can_start = lambda: (
+    application_update_jobs.lifecycle_state == "running"
+    and not application_update_jobs.installing
+    and not startup_pending(RUNTIME_BASE_DIR)
+    and not application_backup_jobs.busy
+)
+
+
+def settle_background_work():
+    # Power Off refuses busy jobs. This final check also protects console/error
+    # exit and update restart from abandoning an already admitted writer.
+    while True:
+        studio = app.extensions.get("local_mirror")
+        with studio.lock if studio else nullcontext():
+            studio_busy = bool(studio and studio.setup.get("running"))
+        busy = (application_backup_jobs.busy or application_backup_jobs.activity_check()
+                or any_plugin_install_running() or _isolation_maintenance_running or studio_busy
+                or any(check() for check in app.extensions.get("update_activity_checks", [])))
+        if not busy:
+            return
+        time.sleep(0.1)
+
+
+def close_local_models():
+    studio = app.extensions.get("local_mirror")
+    if studio:
+        studio.release_worker()
+
+
+def run_application():
     initialize_database()
     backfill_finish_metadata()
     backfill_card_frame_metadata()
@@ -40185,30 +40215,32 @@ if __name__ == "__main__":
     ensure_draft_testing_schema()
     from db.pack_simulator import repair_simulator_tracking_codes
     repair_simulator_tracking_codes()
-    from secret_lair_sync import secret_lair_sync
-    secret_lair_sync.start()
     ensure_deck_schema()
     ensure_upscaling_schema()
     ensure_help_schema()
     set_runtime_debug_log_enabled_from_config()
 
-    use_waitress_server = (
-        getattr(sys, "frozen", False)
-        or os.environ.get("DECKADENCE_USE_WAITRESS", "").strip().lower()
-        in {"1", "true", "yes", "on"}
-    )
+    from db.market_prices import engine as card_prices
+    from db.sealed_prices import engine as sealed_prices
+    card_prices.initialize()
+    sealed_prices.initialize()
 
     flask_debug_enabled = (
-        not use_waitress_server
+        not getattr(sys, "frozen", False)
         and os.environ.get("DECKADENCE_FLASK_DEBUG", "").strip().lower()
         in {"1", "true", "yes", "on"}
+        and os.environ.get("DECKADENCE_USE_WAITRESS", "").strip().lower()
+        not in {"1", "true", "yes", "on"}
     )
 
     app.config["TEMPLATES_AUTO_RELOAD"] = flask_debug_enabled
     app.jinja_env.auto_reload = flask_debug_enabled
 
-    if use_waitress_server:
-        from waitress import create_server, wasyncore
+    if not flask_debug_enabled:
+        from waitress import create_server
+        from ui.lifecycle import ServerOwner
+        from plugin_system.manager import _stop_all_plugin_workers
+        import signal
 
         local_url = f"http://127.0.0.1:{APP_SERVER_PORT}"
         network_url = (
@@ -40222,31 +40254,42 @@ if __name__ == "__main__":
         if network_url != local_url:
             print(f"  Network: {network_url}")
 
-        print("  Press Ctrl+C or close the command prompt to stop Deckadence.")
+        print("  Use Power Off in the local browser or Ctrl+C to stop Deckadence safely.")
         print("", flush=True)
 
         server_map = {}
-        server = create_server(
-            app,
-            map=server_map,
-            host="0.0.0.0",
-            port=APP_SERVER_PORT,
-            threads=8,
-            max_request_body_size=200 * 1024 ** 3,
-        )
-        def shutdown_for_update():
-            def close_server():
-                # Allow the browser's install response/status request to finish.
-                time.sleep(0.5)
-                server.task_dispatcher.shutdown(timeout=10)
-                wasyncore.close_all(map=server_map)
-            threading.Thread(target=close_server, name="update-shutdown", daemon=True).start()
-        application_update_jobs.shutdown = shutdown_for_update
-        application_update_jobs.resume_plugin_updates()
-        # create_server has bound the port after all application setup is done.
-        # Open once here so direct executable launches and all wrappers agree.
-        open_startup_browser(local_url)
-        server.run()
+        try:
+            server = create_server(app, map=server_map, host="0.0.0.0", port=APP_SERVER_PORT,
+                                   threads=8, max_request_body_size=200 * 1024 ** 3,
+                                   asyncore_loop_timeout=1)
+        except OSError as error:
+            print(f"Deckadence could not listen on port {APP_SERVER_PORT}: {error}", flush=True)
+            return 1
+        owner = ServerOwner(app, server, server_map, [
+            ("catalogue scheduler", secret_lair_sync.close),
+            ("background jobs", settle_background_work),
+            ("local AI models", close_local_models),
+            ("plugin workers", _stop_all_plugin_workers),
+        ])
+        application_lifecycle.stop_server = owner.close
+        application_update_jobs.shutdown = owner.stop_for_update
+
+        def request_console_stop(signum, frame):
+            try:
+                application_lifecycle.request_stop()
+            except (ValueError, RuntimeError) as error:
+                print(f"Deckadence is still running: {error}", flush=True)
+
+        signal.signal(signal.SIGINT, request_console_stop)
+        signal.signal(signal.SIGTERM, request_console_stop)
+        try:
+            secret_lair_sync.start()
+            application_update_jobs.resume_plugin_updates()
+            _launch.open_when_ready(application_lifecycle.run_id)
+            server.run()
+        finally:
+            owner.close()
+        return 1 if owner.errors else 0
     else:
         app.run(
             host="0.0.0.0",
@@ -40254,3 +40297,11 @@ if __name__ == "__main__":
             debug=flask_debug_enabled,
             use_reloader=flask_debug_enabled,
         )
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(run_application())
+    finally:
+        _launch.lock.close()

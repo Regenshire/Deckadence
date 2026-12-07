@@ -10,6 +10,22 @@ Deckadence is a self-hosted local web application for creating, managing, printi
 
 Deckadence runs on your own PC and opens in a web browser. Your Deckadence database, settings, custom sets, decks, cached images, and generated files are stored locally with the application. No account or hosted Deckadence service is required. You can also open Deckadence from a phone, tablet, or another computer on the same local network.
 
+## Version 3.4.3: Built-in MPCFill and Graceful Startup
+
+MPCFill Browser is now included in Deckadence. Open **Browse MPCFill** from a card's **Alternate Image Settings**, or use **Auto Select MPCFill Best** for a deck, custom set, or pack. No plugin installation is needed. Existing favorites, saved selections, cached artwork, and applied alternate images are retained when upgrading.
+
+Launching Deckadence opens the browser after the server confirms it is ready. Launching it again reopens the existing instance. The local navigation bar now includes **Power Off**, which waits for current requests to finish and closes the application's background services. Active jobs must finish or be cancelled first.
+
+Price caches are prepared before the browser opens. Vendor catalogues save in batches of 400 quotes, with completion recorded only after all batches succeed. Background price operations can wait up to five seconds for a database writer; page lookups keep their short timeout and request another check after temporary contention. Image cleanup releases its database write transaction before deleting files. The database journal mode is unchanged.
+
+### Starting and stopping Deckadence
+
+Use **Start_Deckadence** or your application shortcut to start. Closing a browser tab leaves Deckadence running. To stop it, choose the power icon beside Help in a browser on the host computer, then confirm **Power Off**. This stops the server for all connected tabs and devices. Save unfinished edits first; other tabs' unsaved edits cannot be saved by the shutdown control. Saved libraries, decks, artwork, and settings remain on disk. Use the launcher to start again.
+
+Power Off is available only through `localhost` or `127.0.0.1` on the host computer; LAN browsing remains available. It refuses to interrupt updates, backups, downloads, AI work, or other active jobs. Admitted requests, including streamed responses, have up to 60 seconds to finish. If they do not finish, shutdown is cancelled before services close and Deckadence remains running. Ctrl+C uses the same shutdown checks. Closing the console forcibly does not provide these guarantees.
+
+Source launches use Waitress by default, like packaged releases. `--no-browser` (or `DECKADENCE_NO_BROWSER=1`) suppresses browser opening, `--port 5052` selects another port, and `--version` prints the version. Only one process may use an installation at a time. An unrelated application on the selected port is left running and a port-conflict error is reported. The explicit `DECKADENCE_FLASK_DEBUG=1` reloader and external WSGI hosts must be stopped from their console; their Power Off control is disabled.
+
 ## Version 3.4.2: Custom Print Run
 
 Renamed Print Packages to **Custom Print Run**, with a **Custom Print** page styled to match the other card management pages. Saved runs now have Open, Copy, and Delete controls. Copies preserve card order, quantities, finishes, and independent isolated artwork choices.
@@ -288,13 +304,13 @@ CPU upscaling does not require a dedicated GPU. NVIDIA and AMD upscalers require
 
 ---
 
-## 8. Optional: Install MPCFill Browser
+## 8. Browse MPCFill Artwork
 
-Install **MPCFill Browser** from **Settings → Plugins → Plugin Manager**. Then open a card's **Alternate Image Settings** and choose **Browse MPCFill** to search artwork, filter by creator, language, tags, or resolution, and save favorites.
+Open a card's **Alternate Image Settings** and choose **Browse MPCFill** to search artwork, filter by creator, language, tags, or resolution, and save favorites. MPCFill Browser is built into Deckadence and available immediately.
 
-Star creators to save **Favorite Creators**, or enable **Exclude AI art** to hide MPCFill-tagged AI art, remasters and frames. Untagged AI images may remain. **Auto Select MPCFill Best** is available in deck/custom-set selection controls and pack views. It reviews batch matches using favorite creators, a specific favorite, multiple preferred tags and target DPI (default **Highest**). Allowed-creator restrictions and strict matching are available; originals download only when you choose **Download & apply**. Existing alternate artwork is skipped unless you opt in to updating it. See the [MPCFill plugin guide](plugin_src/mpcfill-browser/README.md) for ranking and matching rules.
+Star creators to save **Favorite Creators**, or enable **Exclude AI art** to hide MPCFill-tagged AI art, remasters and frames. Untagged AI images may remain. **Auto Select MPCFill Best** is available in deck/custom-set selection controls and pack views. It reviews batch matches using favorite creators, a specific favorite, multiple preferred tags and target DPI (default **Highest**). Allowed-creator restrictions and strict matching are available; originals download only when you choose **Download & apply**. Existing alternate artwork is skipped unless you opt in to updating it. See the [MPCFill guide](docs/mpcfill.md) for ranking and matching rules.
 
-MPCFill Browser uses Deckadence's existing runtime and libraries. Installing it requires no separate Python environment or dependency downloads; the plugin remains optional.
+MPCFill Browser uses Deckadence's existing runtime and libraries. No separate Python environment, dependency downloads, GPU, or Google account are required. Internet access is needed for new searches and downloads.
 
 Choose **Use this image** to add the selected artwork to the current image library. The **3mm Full-Bleed File (MPCFill Bleed)** option is enabled automatically, and Deckadence retains the original full-bleed file. Double-faced cards let you select the face to update.
 
@@ -361,27 +377,30 @@ Run this from your usual Deckadence PowerShell environment:
 
 The builder automatically downloads the small private Python copy needed for addon packages on the first build and reuses it afterwards. No extra setup or environment variables are needed. Use `-SkipAddons` to build only the application. Addon ZIPs remain separate from the application ZIP; this command builds packages but does not publish them.
 
-### MPCFill Browser and Card Finishing Studio distributions
+### Built-in MPCFill Browser and Card Finishing Studio
 
-Both plugins are bundled with the application and installed through **Settings →
-Plugins**. The application build validates their shipped files. A new Deckadence
-build is required to deliver their implementation changes; separate plugin ZIPs
-do not update an older application. After updating Deckadence, choose **Update /
-Reinstall** for installed plugins when Plugin Manager shows an update.
+MPCFill Browser ships as part of Deckadence and is updated with the application.
+There is no separate MPCFill plugin ZIP to build or install. The shared application
+build validates its modules and UI assets. To run that check on its own:
 
-Build their separate distribution ZIPs and SHA-256 checksums from the repository
-root (these commands do not download models or publish releases):
+```sh
+python -B plugin_src/check_mpcfill.py
+```
+
+Card Finishing Studio remains an optional plugin installed through **Settings →
+Plugins**. The application build validates its bundled source. After updating
+Deckadence, choose **Update / Reinstall** when Plugin Manager shows a Studio update.
+
+Build Studio's separate distribution ZIP and SHA-256 checksum from the repository
+root (this command does not download models or publish releases):
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .dev_prompts/build_Deckadence_mpcfill.ps1
 python -B plugin_src/build_card_finishing_plugin.py
 ```
 
-Each builder supports validation without packaging (`-CheckOnly` in PowerShell,
-`--check-only` in Python) and prints the release tag/title from its plugin
-manifest. Use the same saved revision for the app and plugin builds. See the
-[MPCFill distribution guide](plugin_src/mpcfill-browser/README.md#building-the-distribution)
-and [Studio distribution guide](plugin_src/card-finishing-studio/README.md).
+The Studio builder supports validation without packaging (`--check-only`) and
+prints the release tag/title from its plugin manifest. Use the same saved revision
+for the app and plugin builds. See the [Studio distribution guide](plugin_src/card-finishing-studio/README.md).
 
 When publishing separate plugin releases, leave **Set as the latest release**
 off. Keep the main Deckadence app release marked **Latest**, since the app's

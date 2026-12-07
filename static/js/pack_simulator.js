@@ -1232,7 +1232,7 @@
             if (result.product) {
               sealed.set(k, result.product);
               pending ||= Object.values(result.product.prices).some(
-                (p) => p.refreshing,
+                (p) => p.refreshing || p.status === "loading",
               );
             }
           } catch (_) {
@@ -1258,7 +1258,7 @@
         for (const k of unique.keys()) {
           const value = sealed.get(k);
           for (const q of Object.values(value?.prices || {})) {
-            if (q.refreshing) {
+            if (q.refreshing || q.status === "loading") {
               q.refreshing = false;
               q.status = "error";
             }
@@ -1998,6 +1998,16 @@
   window.addEventListener("online", () => {
     saveReveals();
     requestSealed();
+  });
+  window.DeckadenceLifecycle?.registerLeaveGuard(async () => {
+    clearTimeout(saveTimer);
+    // An in-flight save must finish; its failure leaves pendingSaves intact.
+    const deadline = Date.now() + 15000;
+    while (saving && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
+    if (saving) throw new Error("Reveal progress is still saving. Wait and try Power Off again.");
+    await saveReveals();
+    if (pendingSaves.size) throw new Error("Reveal progress could not be saved. Retry saving before powering off.");
+    return true;
   });
   window.addEventListener("pagehide", () => {
     for (const [id, indices] of pendingSaves)

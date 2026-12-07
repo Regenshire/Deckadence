@@ -1,0 +1,55 @@
+.app-power-dialog {
+  box-sizing: border-box; width: min(480px, calc(100vw - 32px));
+  padding: 26px; border: 1px solid var(--border, #555); border-radius: 16px;
+  background: var(--panel, #202229); color: var(--text, #eee);
+  box-shadow: 0 24px 80px #0008; font-family: inherit;
+}
+.app-power-dialog::backdrop { background: #0009; backdrop-filter: blur(3px); }
+.app-power-dialog h2 { margin: 0 0 14px; font-size: 1.35rem; }
+.app-power-dialog p { color: var(--muted, #bcc2ce); line-height: 1.6; }
+.app-power-actions { display: flex; justify-content: flex-end; gap: 12px; margin-top: 24px; flex-wrap: wrap; }
+.app-power-dialog [hidden] { display: none; }
+.app-power-off-button:disabled { opacity: .45; cursor: not-allowed; }
+.app-power-brand, .app-power-symbol { display: none; }
+.app-power-dialog h2:focus { outline: none; }
+html:has(.app-power-dialog[open]:is([data-view="stopping"], [data-view="off"])) { overflow: hidden; }
+
+.app-power-dialog:is([data-view="stopping"], [data-view="off"]) {
+  position: fixed; inset: 0; margin: 0; padding: 32px;
+  width: 100%; max-width: none; height: 100%; max-height: none;
+  border: 0; border-radius: 0; box-shadow: none;
+  background: var(--bg, #101114);
+  background-image: radial-gradient(ellipse at 50% 45%, color-mix(in srgb, var(--accent, #3a7afe) 7%, transparent), transparent 60%);
+  text-align: center;
+}
+.app-power-dialog:is([data-view="stopping"], [data-view="off"])[open] {
+  display: grid; place-items: center;
+}
+.app-power-dialog:is([data-view="stopping"], [data-view="off"]) .app-power-brand {
+  display: block; position: absolute; top: clamp(28px, 5vh, 56px); left: 50%;
+  transform: translateX(-50%); width: 160px; height: auto; opacity: .6;
+}
+.app-power-dialog:is([data-view="stopping"], [data-view="off"]) .app-power-content {
+  width: min(100%, 520px); padding: 64px 0;
+}
+.app-power-dialog:is([data-view="stopping"], [data-view="off"]) .app-power-symbol {
+  display: grid; place-items: center; width: 88px; height: 88px;
+  margin: 0 auto 30px; border-radius: 50%; color: var(--muted, #a9b0be);
+  border: 1px solid var(--border, #343844); background: var(--panel, #1a1c21);
+}
+.app-power-symbol svg { width: 36px; height: 36px; }
+.app-power-dialog:is([data-view="stopping"], [data-view="off"]) h2 {
+  margin: 0 0 12px; font-size: clamp(26px, 4vw, 36px);
+  font-weight: 600; letter-spacing: -.025em; line-height: 1.2;
+}
+.app-power-dialog:is([data-view="stopping"], [data-view="off"]) p {
+  margin: 0; font-size: 16px;
+}
+.app-power-dialog:is([data-view="stopping"], [data-view="off"]) .app-power-actions { display: none; }
+.app-power-dialog[data-view="stopping"] .app-power-symbol {
+  animation: app-power-pulse 1.8s ease-in-out infinite;
+}
+@keyframes app-power-pulse { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) {
+  .app-power-dialog[data-view="stopping"] .app-power-symbol { animation: none; }
+}

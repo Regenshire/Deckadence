@@ -1,4 +1,4 @@
-"""MPCFill adapter using Deckadence's runtime; enabled through the plugin manager."""
+"""MPCFill adapter for Deckadence's built-in artwork browser."""
 import json
 import os
 from pathlib import Path
@@ -157,7 +157,7 @@ def download(client, payload):
             if source.format not in {"PNG", "JPEG", "WEBP"}:
                 raise ValueError("MPCFill images must be PNG, JPEG, or WebP.")
             # Do not change process-wide Pillow limits or warning filters in
-            # the shared runtime. Check this plugin's image limit explicitly.
+            # the shared runtime. Check the browser's image limit explicitly.
             if source.width * source.height > 89_478_485:
                 raise ValueError("The MPCFill image exceeds the supported pixel dimensions.")
             source.verify()

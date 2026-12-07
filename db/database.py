@@ -434,6 +434,7 @@ class IsolationStorage:
                 # Commit database removal before touching the filesystem. The queue
                 # survives crashes and failed deletes; the operation guard remains held.
                 conn.commit()
+                deleted, failed = [], []
                 for value, path in candidates:
                     try:
                         size = os.path.getsize(path) if os.path.isfile(path) else 0
@@ -441,7 +442,7 @@ class IsolationStorage:
                             os.remove(path)
                             report["files_deleted"] += 1
                             report["bytes_deleted"] += size
-                        conn.execute("DELETE FROM _isolation_gc_queue WHERE path = ?", (value,))
+                        deleted.append((value,))
                         parent = os.path.dirname(path)
                         root = os.path.abspath(os.path.join(ALTERNATE_SOURCE_DIR, "isolation"))
                         while parent != root and cls.managed_path(parent):
@@ -451,12 +452,18 @@ class IsolationStorage:
                                 break
                             parent = os.path.dirname(parent)
                     except OSError as exc:
-                        conn.execute(
-                            "UPDATE _isolation_gc_queue SET attempts = attempts + 1, last_error = ? WHERE path = ?",
-                            (str(exc), value),
-                        )
+                        failed.append((str(exc), value))
                         logging.getLogger(__name__).warning("Isolation cleanup deferred for %s: %s", path, exc)
-                conn.commit()
+                # Filesystem work above may be slow. Keep it outside a database
+                # write transaction; the durable queue makes interrupted deletes
+                # safe to retry, and isolation_guard still protects ownership.
+                for offset in range(0, max(len(deleted), len(failed)), 400):
+                    with conn:
+                        conn.executemany("DELETE FROM _isolation_gc_queue WHERE path = ?", deleted[offset:offset + 400])
+                        conn.executemany(
+                            "UPDATE _isolation_gc_queue SET attempts = attempts + 1, last_error = ? WHERE path = ?",
+                            failed[offset:offset + 400],
+                        )
 
                 if scan:
                     root = os.path.join(ALTERNATE_SOURCE_DIR, "isolation")

@@ -5,6 +5,9 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{% block title %}Deckadence{% endblock %}</title>
+    {% if global_power_token %}<meta name="deckadence-power-token" content="{{ global_power_token }}">{% endif %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/lifecycle.css', v='2') }}">
+    <script src="{{ url_for('static', filename='js/lifecycle.js', v='3') }}"></script>
     <link
       rel="stylesheet"
       href="{{ url_for('static', filename='vendor/fontawesome/css/all.min.css', v='6.5.1') }}"
@@ -508,6 +511,14 @@
               <i class="fa-solid fa-circle-question"></i>
             </button>
 
+            {% if global_power_token %}
+            <button type="button" id="appPowerOffButton" class="app-nav-square-button app-power-off-button"
+                    aria-label="Power off Deckadence"
+                    title="{{ 'Power Off' if global_power_supported else 'Stop this development server from its console' }}"
+                    {% if not global_power_supported %}disabled{% endif %}>
+              <i class="fa-solid fa-power-off" aria-hidden="true"></i>
+            </button>
+            {% endif %}
             <button
               type="button"
               id="appQrButton"
@@ -552,6 +563,23 @@
     {% include "_silhouette_template_library_modal.html" %}
     {% include "_silhouette_template_upload_modal.html" %}
     {% include "_cutter_template_modal.html" %}
+    <dialog id="appPowerDialog" class="app-power-dialog" data-run-id="{{ global_power_run_id }}"
+            aria-labelledby="appPowerTitle" aria-describedby="appPowerMessage">
+      <img class="app-power-brand" src="{{ url_for('static', filename='img/Logos/deckadence.svg') }}" alt="" aria-hidden="true">
+      <div class="app-power-content">
+        <div class="app-power-symbol" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+            <path d="M12 3v9M6.3 5.7a8 8 0 1 0 11.4 0"/>
+          </svg>
+        </div>
+        <h2 id="appPowerTitle" tabindex="-1">Power off Deckadence?</h2>
+        <p id="appPowerMessage" data-power-message role="status" aria-live="polite"></p>
+        <div class="app-power-actions">
+          <button type="button" class="action-button secondary-button" data-power-cancel autofocus>Cancel</button>
+          <button type="button" class="action-button" data-power-confirm>Power Off</button>
+        </div>
+      </div>
+    </dialog>
     {% include "_card_spot_foil_modal.html" %}
     {% include "_help_layer.html" %}
 

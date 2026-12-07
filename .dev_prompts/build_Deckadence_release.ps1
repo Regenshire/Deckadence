@@ -124,11 +124,11 @@ $SettingsText = Get-Content `
 
 $VersionMatch = [regex]::Match(
     $SettingsText,
-    '(?m)^\s*APP_VERSION\s*=\s*"([^"]+)"'
+    '(?m)^[ \t]*APP_VERSION[ \t]*=[ \t]*"([^"\r\n]+)"[ \t]*(?:#[^\r\n]*)?\r?$'
 )
 
 if (-not $VersionMatch.Success) {
-    throw "APP_VERSION could not be found in settings.py."
+    throw 'settings.py must define APP_VERSION as a double-quoted string on one line (for example: APP_VERSION = "3.4.3").'
 }
 
 $Version = $VersionMatch.Groups[1].Value.Trim()
@@ -187,7 +187,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 & $PythonCommand.Source -B (Join-Path $RepoRoot "plugin_src/build_card_finishing_plugin.py") --check-only
 if ($LASTEXITCODE -ne 0) { throw "Card Finishing Studio source validation failed." }
-& $PythonCommand.Source -B (Join-Path $RepoRoot "plugin_src/build_mpcfill_plugin.py") --check-only
+& $PythonCommand.Source -B (Join-Path $RepoRoot "plugin_src/check_mpcfill.py")
 if ($LASTEXITCODE -ne 0) { throw "MPCFill Browser source validation failed." }
 if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot "plugin_system/python_runtime.py") -PathType Leaf)) {
     throw "Studio's private Python installer is missing from the application source."

@@ -16,7 +16,6 @@ def register_mpcfill_batch_routes(app, editor_class, get_connection, isolation_g
         value = request.get_json(silent=True)
         if not isinstance(value, dict):
             raise ValueError("Expected batch options.")
-        mpcfill.require_ready()
         return value
 
     def editor_for(data):

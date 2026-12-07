@@ -1,4 +1,4 @@
-// Optional MPCFill Browser. Every artwork URL points at Deckadence's disk cache.
+// Built-in MPCFill Browser. Every artwork URL points at Deckadence's disk cache.
 (function () {
   const root = document.getElementById("mpcfillBrowser");
   if (!root) return;

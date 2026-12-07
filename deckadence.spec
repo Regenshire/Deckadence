@@ -28,10 +28,8 @@ studio_builder = runpy.run_path(str(ROOT / 'plugin_src/build_card_finishing_plug
 studio_manifest, studio_files = studio_builder['validate_package'](ROOT / 'plugin_src/card-finishing-studio')
 studio_datas = [(str(path), str(Path('plugin_src/card-finishing-studio') / Path(name).parent))
                 for name, path in studio_files.items()]
-mpcfill_builder = runpy.run_path(str(ROOT / 'plugin_src/build_mpcfill_plugin.py'))
-mpcfill_manifest, mpcfill_files = mpcfill_builder['validate_package'](ROOT / 'plugin_src/mpcfill-browser')
-mpcfill_builder['validate_application'](ROOT)
-mpcfill_datas = [(str(path), 'plugin_src/mpcfill-browser') for path in mpcfill_files.values()]
+# MPCFill is an application feature; its modules and UI ship with the app.
+runpy.run_path(str(ROOT / 'plugin_src/check_mpcfill.py'))['validate_application'](ROOT)
 compile((ROOT / 'plugin_system/python_runtime.py').read_bytes(), 'plugin_system/python_runtime.py', 'exec')
 PREFIXES = ("print/templates/", "static/sil/", "static/img/card_backs/", "static/img/pack_art/")
 listing = subprocess.check_output(["git", "ls-tree", "-r", "-z", "--name-only", "HEAD"], cwd=ROOT).decode().split("\0")
@@ -59,7 +57,7 @@ a = Analysis(
         ('print', 'print'),
         ('db', 'db'),
         ('modes', 'modes'),
-    ] + studio_datas + mpcfill_datas,
+    ] + studio_datas,
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},

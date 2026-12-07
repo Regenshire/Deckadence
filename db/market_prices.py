@@ -5,7 +5,7 @@ import re
 import sqlite3
 import threading
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from uuid import UUID
 
@@ -31,6 +31,24 @@ def _connect():
     conn = sqlite3.connect(DATABASE_PATH, timeout=.15)
     conn.row_factory = sqlite3.Row
     return conn
+
+
+@contextmanager
+def price_connection(connect, background=False):
+    with closing(connect()) as conn:
+        # Workers can wait for a writer to finish without delaying a page.
+        if background:
+            conn.execute("PRAGMA busy_timeout = 5000")
+        yield conn
+
+
+def database_busy(error):
+    if not isinstance(error, sqlite3.OperationalError):
+        return False
+    code = getattr(error, "sqlite_errorcode", None)
+    if code is not None:
+        return (code & 0xff) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+    return str(error).lower() in {"database is locked", "database table is locked"}
 
 
 def ensure_market_price_schema(conn):
@@ -128,14 +146,15 @@ class PriceEngine:
         self.mana_refresh_lock = threading.Lock()
         self.ck_refresh_lock = threading.Lock()
 
-    def _schema(self):
+    def initialize(self, background=True):
+        """Prepare the cache before requests and background writers start."""
         with self.lock:
             if not self.schema_ready:
-                with closing(self.connect()) as conn:
+                with price_connection(self.connect, background) as conn:
                     ensure_market_price_schema(conn)
                 self.schema_ready = True
 
-    def _resolve(self, cards):
+    def _resolve(self, cards, background=False):
         normalized = []
         for card in cards:
             card = {"card_uuid": card} if isinstance(card, str) else card
@@ -146,7 +165,7 @@ class PriceEngine:
             })
         needed = {c["card_uuid"] for c in normalized if c["card_uuid"] and not c["scryfall_id"]}
         found = {}
-        with closing(self.connect()) as conn:
+        with price_connection(self.connect, background) as conn:
             for batch in _chunks(needed):
                 placeholders = ",".join("?" for _ in batch)
                 found.update((r[0], r[1]) for r in conn.execute(
@@ -156,9 +175,9 @@ class PriceEngine:
             card["scryfall_id"] = card["scryfall_id"] or _uuid(found.get(card["card_uuid"]))
         return normalized
 
-    def _read(self, cards):
+    def _read(self, cards, background=False):
         quotes, checks = {}, {}
-        with closing(self.connect()) as conn:
+        with price_connection(self.connect, background) as conn:
             for provider, key in (("manapool", "card_uuid"), ("cardkingdom", "scryfall_id")):
                 ids = {c[key] for c in cards if c[key]}
                 for batch in _chunks(ids):
@@ -223,18 +242,22 @@ class PriceEngine:
         """Return both vendors immediately, in input order, with explicit states."""
         cards = list(cards)
         try:
-            self._schema()
+            self.initialize(background=False)
             normalized = self._resolve(cards)
             quotes, checks = self._read(normalized)
             if refresh:
                 self._schedule(normalized, checks)
             return self._format(normalized, quotes, checks)
         except (sqlite3.Error, OSError, ValueError, TypeError) as exc:
-            LOG.warning("Optional price lookup unavailable: %s", exc)
+            busy = database_busy(exc)
+            if not busy:
+                LOG.warning("Optional price lookup unavailable: %s", exc)
             return [{"card_uuid": c if isinstance(c, str) else c.get("card_uuid", ""),
                      "finish": normalize_finish(c.get("finish", c.get("finish_type"))) if isinstance(c, dict) else "normal",
-                     "prices": {p: {"source": p, "price": None, "currency": "USD", "status": "error",
-                                    "error": "cache_unavailable", "stale": False, "refreshing": False} for p in VENDORS}}
+                     "prices": {p: {"source": p, "price": None, "currency": "USD",
+                                    "status": "loading" if busy else "error",
+                                    "error": "cache_busy" if busy else "cache_unavailable",
+                                    "stale": False, "refreshing": False} for p in VENDORS}}
                     for c in cards]
 
     def _schedule(self, cards, checks):
@@ -296,17 +319,23 @@ class PriceEngine:
             LOG.warning("Could not save price retry state")
 
     def _save(self, provider, ids, quotes, fetched_at):
-        with closing(self.connect()) as conn, conn:
-            conn.executemany("""
-                INSERT INTO market_price_quotes VALUES (?,?,?,?,?,?,?,?)
-                ON CONFLICT(provider,printing_id,finish) DO UPDATE SET
-                price_cents=excluded.price_cents,quantity=excluded.quantity,url=excluded.url,
-                source_updated_at=excluded.source_updated_at,fetched_at=excluded.fetched_at
-            """, [(provider, *quote, fetched_at) for quote in quotes])
-            conn.executemany("""
-                INSERT INTO market_price_checks VALUES (?,?,?,0,NULL)
-                ON CONFLICT(provider,printing_id) DO UPDATE SET checked_at=excluded.checked_at,retry_at=0,error=NULL
-            """, [(provider, key, fetched_at) for key in ids])
+        with price_connection(self.connect, background=True) as conn:
+            # Card Kingdom supplies its entire catalogue. Release the write lock
+            # between small batches instead of holding it across the whole feed.
+            for batch in _chunks(quotes):
+                with conn:
+                    conn.executemany("""
+                        INSERT INTO market_price_quotes VALUES (?,?,?,?,?,?,?,?)
+                        ON CONFLICT(provider,printing_id,finish) DO UPDATE SET
+                        price_cents=excluded.price_cents,quantity=excluded.quantity,url=excluded.url,
+                        source_updated_at=excluded.source_updated_at,fetched_at=excluded.fetched_at
+                    """, [(provider, *quote, fetched_at) for quote in batch])
+            # A partial import is usable cached data, but is never marked complete.
+            with conn:
+                conn.executemany("""
+                    INSERT INTO market_price_checks VALUES (?,?,?,0,NULL)
+                    ON CONFLICT(provider,printing_id) DO UPDATE SET checked_at=excluded.checked_at,retry_at=0,error=NULL
+                """, [(provider, key, fetched_at) for key in ids])
 
     def _refresh_mana(self, ids):
         with self.mana_refresh_lock:
@@ -314,7 +343,7 @@ class PriceEngine:
 
     def _refresh_mana_locked(self, ids):
         try:
-            _, checks = self._read([{"card_uuid": key, "scryfall_id": ""} for key in ids])
+            _, checks = self._read([{"card_uuid": key, "scryfall_id": ""} for key in ids], background=True)
             ids = [key for key in ids if self._due(checks.get(("manapool", key)))]
             if not ids:
                 return True
@@ -348,7 +377,7 @@ class PriceEngine:
 
     def _refresh_ck_locked(self):
         try:
-            _, checks = self._read([])
+            _, checks = self._read([], background=True)
             if not self._due(checks.get(("cardkingdom", "*"))):
                 return True
             data = self.fetch(CARDKINGDOM_URL)
@@ -382,9 +411,9 @@ class PriceEngine:
 
     def refresh(self, cards):
         """Blocking bulk entry point for background callers; respects both TTLs."""
-        self._schema()
-        normalized = self._resolve(cards)
-        _, checks = self._read(normalized)
+        self.initialize()
+        normalized = self._resolve(cards, background=True)
+        _, checks = self._read(normalized, background=True)
         due = {c["card_uuid"] for c in normalized if c["card_uuid"] and self._due(checks.get(("manapool", c["card_uuid"])))}
         for batch in _chunks(due, 100):
             if not self._refresh_mana(batch):

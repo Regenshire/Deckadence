@@ -1,4 +1,4 @@
-"""MPCFill's persistent application cache and optional plugin HTTP interface."""
+"""Built-in MPCFill browsing with a persistent application cache."""
 from contextlib import closing
 from functools import wraps
 import hashlib
@@ -15,24 +15,14 @@ from flask import jsonify, request, send_file
 from PIL import Image
 
 from paths import DATA_ROOT_DIR
-from .manager import get_plugin_status, run_plugin_json
+from .mpcfill_adapter import execute
 from .mpcfill_selection import is_ai_art
 
-PLUGIN_ID = "mpcfill-browser"
 CACHE_ROOT = Path(DATA_ROOT_DIR) / "cache" / "mpcfill"
 METADATA_TTL = 24 * 60 * 60
 KEY_PATTERN = re.compile(r"[0-9a-f]{64}\Z")
 LOCKS = [threading.RLock() for _ in range(64)]
 DOWNLOAD_SLOTS = threading.BoundedSemaphore(4)
-
-
-class MpcFillUnavailable(RuntimeError):
-    pass
-
-
-def require_ready():
-    if not get_plugin_status(PLUGIN_ID).get("ready"):
-        raise MpcFillUnavailable("Install MPCFill Browser in Settings → Plugins first.")
 
 
 def atomic_json(path, value):
@@ -81,7 +71,7 @@ def cached_metadata(name, producer, refresh=False):
 
 
 def catalogue(refresh=False):
-    return cached_metadata("catalogue", lambda: run_plugin_json(PLUGIN_ID, "catalogue", {}, timeout=100), refresh)
+    return cached_metadata("catalogue", lambda: execute("catalogue", {}, timeout=100), refresh)
 
 
 def record_for(key):
@@ -113,7 +103,7 @@ def search(query, card_type="CARD", fuzzy=False, refresh=False):
     name = "search-" + hashlib.sha256(json.dumps([query.casefold(), card_type, bool(fuzzy)]).encode()).hexdigest()
     def fetch():
         catalog, _, _ = catalogue(refresh)
-        payload = run_plugin_json(PLUGIN_ID, "search", {"query": query, "card_type": card_type,
+        payload = execute("search", {"query": query, "card_type": card_type,
                                   "fuzzy": bool(fuzzy), "catalogue": catalog}, timeout=240)
         return [store_record(card) for card in payload["cards"]]
     cards, cached, stale = cached_metadata(name, fetch, refresh)
@@ -135,9 +125,8 @@ def image_path(key, variant, *, download=True):
         record = record_for(key)
         if not download:
             raise LookupError("Download the original image before applying it.")
-        require_ready()
         with DOWNLOAD_SLOTS:
-            run_plugin_json(PLUGIN_ID, "download", {"identifier": record["identifier"],
+            execute("download", {"identifier": record["identifier"],
                             "variant": variant, "destination": str(target)}, timeout=200)
         if not target.is_file() or not target.stat().st_size:
             raise RuntimeError("The image download did not finish.")
@@ -173,7 +162,7 @@ def creator_options():
 
 def selection_options():
     catalog, creators, stale = creator_options()
-    tree, _, tags_stale = cached_metadata("tags", lambda: run_plugin_json(PLUGIN_ID, "tags", {}, timeout=100))
+    tree, _, tags_stale = cached_metadata("tags", lambda: execute("tags", {}, timeout=100))
     tags = []
     def flatten(nodes):
         for node in nodes:
@@ -189,10 +178,7 @@ def register_mpcfill_routes(app):
         @wraps(function)
         def wrapped(*args, **kwargs):
             try:
-                require_ready()
                 return function(*args, **kwargs)
-            except MpcFillUnavailable as exc:
-                return jsonify(ok=False, message=str(exc)), 503
             except (ValueError, LookupError) as exc:
                 return jsonify(ok=False, message=str(exc)), 400
             except Exception:
@@ -200,6 +186,8 @@ def register_mpcfill_routes(app):
                 return jsonify(ok=False, message="MPCFill or Google Drive is unavailable. Cached images are retained; try again shortly."), 502
         return wrapped
 
+    # Keep the existing URLs so open browser sessions and cached clients work
+    # after upgrading from the optional plugin to the built-in feature.
     @app.post("/plugins/mpcfill-browser/search")
     @api_route
     def mpcfill_search():

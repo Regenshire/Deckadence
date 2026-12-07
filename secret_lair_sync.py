@@ -300,6 +300,8 @@ class SecretLairSync:
         self.art_lock, self.art_failures = threading.Lock(), {}
         self.stop = threading.Event()
         self.thread = None
+        self.admission = threading.RLock()
+        self.can_start = lambda: True
 
     def artwork(self, url):
         """Cache official art or an exact printing's illustration across editions."""
@@ -375,8 +377,9 @@ class SecretLairSync:
             return body
 
     def refresh(self):
-        if not self.lock.acquire(blocking=False):
-            return False
+        with self.admission:
+            if self.stop.is_set() or not self.can_start() or not self.lock.acquire(blocking=False):
+                return False
         claimed = False
         try:
             with closing(self.connect()) as conn, conn:
@@ -509,6 +512,14 @@ class SecretLairSync:
                 return
             self.thread = threading.Thread(target=self._loop, daemon=True, name='secret-lair-schedule')
             self.thread.start()
+
+    def close(self):
+        self.stop.set()
+        if self.thread and self.thread is not threading.current_thread():
+            self.thread.join()
+        # A manually requested refresh owns the same lock as the scheduler.
+        with self.lock:
+            pass
 
     def _loop(self):
         first = True

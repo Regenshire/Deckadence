@@ -14,7 +14,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from flask import Blueprint, g, jsonify, request
+from flask import Blueprint, jsonify, request
 
 import update_system as updates
 
@@ -29,6 +29,7 @@ class UpdateManager:
         self.packaged = getattr(sys, "frozen", False) if packaged is None else packaged
         self.condition = threading.Condition(threading.RLock())
         self.active_requests = 0
+        self.lifecycle_state = "running"
         self.installing = False
         self.shutdown = None
         self.csrf = secrets.token_urlsafe(32)
@@ -99,6 +100,8 @@ class UpdateManager:
 
     def start(self, operation):
         with self.condition:
+            if self.lifecycle_state != "running":
+                raise ValueError("Deckadence is powering off. Updates cannot start now.")
             if self.unsupported:
                 raise ValueError(self.unsupported)
             if updates.startup_pending(self.root):
@@ -147,6 +150,8 @@ class UpdateManager:
 
     def start_plugin_updates(self, *, after_restart=False):
         with self.condition:
+            if self.lifecycle_state != "running":
+                raise ValueError("Deckadence is powering off. Plugin updates cannot start now.")
             if self.plugin_worker and self.plugin_worker.is_alive():
                 return
             interrupted = [item["plugin_id"] for item in self.plugin_updates.get("plugins", [])
@@ -299,23 +304,9 @@ def register_update_routes(app, *, root, version, port, activity_check, packaged
             if not hmac.compare_digest(request.headers.get("X-Deckadence-Update-CSRF", ""), manager.csrf):
                 return jsonify(ok=False, message="Reload Settings before updating."), 403
 
-    @app.before_request
-    def update_maintenance_gate():
-        if (request.endpoint or "").startswith("application_updates."):
-            return
-        with manager.condition:
-            if manager.installing or (manager.packaged and updates.startup_pending(manager.root)):
-                return jsonify(ok=False, message="Deckadence is installing an update. This page will reconnect shortly."), 503
-            manager.active_requests += 1
-            g._update_request_active = True
-
-    @app.teardown_request
-    def finish_update_request(error=None):
-        if getattr(g, "_update_request_active", False):
-            g._update_request_active = False
-            with manager.condition:
-                manager.active_requests -= 1
-                manager.condition.notify_all()
+    # Count through response iterator closure, including streamed downloads.
+    from ui.lifecycle import RequestBarrier
+    app.wsgi_app = RequestBarrier(app.wsgi_app, manager)
 
     @blueprint.get("/status")
     def status():

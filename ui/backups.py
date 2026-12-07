@@ -115,6 +115,8 @@ def register_backup_routes(app, *, app_version="", guard=None, activity_check=No
 
     @app.before_request
     def backup_maintenance_gate():
+        if (request.endpoint or "").startswith("application_lifecycle."):
+            return
         if request.endpoint in {"static", "runtime_set_icon"} or (request.endpoint or "").startswith("application_backups."):
             return
         if service.pending.exists() and request.method not in {"GET", "HEAD", "OPTIONS"}:

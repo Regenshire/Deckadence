@@ -5,7 +5,10 @@ import threading
 import time
 from contextlib import closing
 
-from db.market_prices import _connect, _fetch_json, _cents, _quantity, TTL, RETRY_DELAY, VENDORS
+from db.market_prices import (
+    _connect, _fetch_json, _cents, _quantity, _chunks, TTL, RETRY_DELAY, VENDORS,
+    price_connection, database_busy,
+)
 
 LOG = logging.getLogger(__name__)
 MANA_URL = 'https://manapool.com/api/v1/products/sealed'
@@ -35,10 +38,10 @@ class SealedPriceEngine:
         self.retry_at = {p: 0 for p in VENDORS}
         self.ready = False
 
-    def _schema(self):
+    def initialize(self, background=True):
         with self.lock:
             if not self.ready:
-                with closing(self.connect()) as conn:
+                with price_connection(self.connect, background) as conn:
                     ensure_schema(conn)
                 self.ready = True
 
@@ -48,7 +51,7 @@ class SealedPriceEngine:
     def lookup(self, set_code, booster_name, box_id=None, refresh=True):
         result = {'product_id': None, 'name': None, 'prices': {p: {'price': None, 'status': 'unmapped', 'refreshing': False} for p in VENDORS}}
         try:
-            self._schema()
+            self.initialize(background=False)
             with closing(self.connect()) as conn:
                 if box_id:
                     row = conn.execute('SELECT * FROM simulator_sealed_products WHERE product_uuid=? AND set_code=? AND category IN ("booster_box","bundle")',
@@ -76,10 +79,13 @@ class SealedPriceEngine:
                     'basis':'market' if provider=='manapool' else 'retail','status':status,'stale':stale,'refreshing':loading,
                     'quantity':quote['quantity'] if quote and not stale else None,'url':quote['url'] if quote else None,
                     'fetched_at':quote['fetched_at'] if quote else None,'source_updated_at':quote['source_updated_at'] if quote else None}
-        except (sqlite3.Error, OSError, ValueError, TypeError):
-            LOG.warning('Optional sealed prices are unavailable',exc_info=True)
+        except (sqlite3.Error, OSError, ValueError, TypeError) as exc:
+            busy = database_busy(exc)
+            if not busy:
+                LOG.warning('Optional sealed prices are unavailable',exc_info=True)
             for quote in result['prices'].values():
-                quote.update(status='error',refreshing=False)
+                quote.update(status='loading' if busy else 'error', refreshing=False,
+                             error='cache_busy' if busy else 'cache_unavailable')
         return result
 
     def _schedule(self, product, checks):
@@ -96,13 +102,16 @@ class SealedPriceEngine:
 
     def _save(self, provider, ids, quotes, stamp):
         now = self.clock()
-        with closing(self.connect()) as conn, conn:
-            conn.executemany('''INSERT INTO sealed_price_quotes VALUES (?,?,?,?,?,?,?) ON CONFLICT(provider,product_id)
-                DO UPDATE SET price_cents=excluded.price_cents,quantity=excluded.quantity,url=excluded.url,
-                source_updated_at=excluded.source_updated_at,fetched_at=excluded.fetched_at''',
-                [(provider,*quote,stamp,now) for quote in quotes])
-            conn.executemany('''INSERT INTO sealed_price_checks VALUES (?,?,?,0,NULL) ON CONFLICT(provider,product_id)
-                DO UPDATE SET checked_at=excluded.checked_at,retry_at=0,error=NULL''', [(provider,key,now) for key in ids])
+        with price_connection(self.connect, background=True) as conn:
+            for batch in _chunks(quotes):
+                with conn:
+                    conn.executemany('''INSERT INTO sealed_price_quotes VALUES (?,?,?,?,?,?,?) ON CONFLICT(provider,product_id)
+                        DO UPDATE SET price_cents=excluded.price_cents,quantity=excluded.quantity,url=excluded.url,
+                        source_updated_at=excluded.source_updated_at,fetched_at=excluded.fetched_at''',
+                        [(provider,*quote,stamp,now) for quote in batch])
+            with conn:
+                conn.executemany('''INSERT INTO sealed_price_checks VALUES (?,?,?,0,NULL) ON CONFLICT(provider,product_id)
+                    DO UPDATE SET checked_at=excluded.checked_at,retry_at=0,error=NULL''', [(provider,key,now) for key in ids])
 
     def _failed(self, provider, ids):
         self.retry_at[provider] = self.clock()+RETRY_DELAY
@@ -150,7 +159,7 @@ class SealedPriceEngine:
     def _ck_worker(self):
         try:
             data = self.fetch(CK_URL)
-            with closing(self.connect()) as conn:
+            with price_connection(self.connect, background=True) as conn:
                 products = {r['ck_id']:r['product_uuid'] for r in conn.execute("SELECT product_uuid,ck_id FROM simulator_sealed_products WHERE ck_id<>''")}
             quotes = []
             for row in data['data']:

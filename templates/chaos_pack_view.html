@@ -35,7 +35,7 @@
                 </label>
                 <button type="button" class="action-button secondary-button" data-pack-add-cards title="Add cards to pack" aria-label="Add cards to pack"><i class="fa-solid fa-plus" aria-hidden="true"></i></button>
                 <button type="button" id="packAnalysisButton" class="action-button secondary-button chaos-pack-view-back-button" aria-label="Pack Analysis"><i class="fa-solid fa-chart-column" aria-hidden="true"></i> Analysis</button>
-                {% if global_mpcfill_ready and cards %}<button type="button" class="action-button secondary-button mpcf-batch-launch" data-mpcfill-pack-best title="Auto Select MPCFill Best" aria-label="Auto Select MPCFill Best"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i></button>{% endif %}
+                {% if cards %}<button type="button" class="action-button secondary-button mpcf-batch-launch" data-mpcfill-pack-best title="Auto Select MPCFill Best" aria-label="Auto Select MPCFill Best"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i></button>{% endif %}
                 <a
                     class="action-button secondary-button chaos-pack-view-back-button"
                     href="{{ ui_navigation.back_fallback_url }}"

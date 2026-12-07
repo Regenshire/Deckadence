@@ -187,9 +187,7 @@ pack.name if pack.is_print_package else pack.pack_tracking_code }}{% endblock %}
     {% endif %}
     <button type="button" class="action-button secondary-button" data-pack-add-cards title="Add cards to {{ 'custom print run' if pack.is_print_package else 'pack' }}" aria-label="Add cards to {{ 'custom print run' if pack.is_print_package else 'pack' }}"><i class="fa-solid fa-plus" aria-hidden="true"></i></button>
     {% if not pack.is_preview %}
-        {% if global_mpcfill_ready %}
         <button type="button" id="campaignPackMpcFillBestButton" class="action-button secondary-button mpcf-batch-launch" title="Auto Select MPCFill Best" aria-label="Auto Select MPCFill Best"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i></button>
-        {% endif %}
 
         {% if global_card_upscaling_control_enabled and cards %}
         <button

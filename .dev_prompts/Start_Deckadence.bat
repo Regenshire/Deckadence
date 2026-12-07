@@ -8,4 +8,4 @@ if exist ".deckadence-update\transaction.json" (
         exit /b 1
     )
 )
-start "" "Deckadence.exe"
+start "" "Deckadence.exe" %*

@@ -4,6 +4,10 @@
   if (!root) return;
   const el = id => document.getElementById("mpcb" + id);
   const base = "/plugins/mpcfill-browser";
+  window.DeckadenceLifecycle?.registerLeaveGuard(() => {
+    if (busy) throw new Error("Finish or stop the MPCFill batch before powering off.");
+    return true;
+  });
   const escape = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
   let options = {creators:[], tags:[], languages:[], favorites:[]};
   let selectedTags = new Set(), selectedCreators = new Set();
