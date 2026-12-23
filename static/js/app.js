@@ -754,6 +754,8 @@
         const choices = actionButton.nextElementSibling;
         choices.hidden = !choices.hidden;
         actionButton.setAttribute("aria-expanded", String(!choices.hidden));
+        const box = menu.getBoundingClientRect();
+        position(box.left, box.top);
         return;
       }
       const actionName = String(
@@ -790,7 +792,8 @@
     });
 
     document.addEventListener("keydown", function (event) {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && activeTarget) {
+        event.preventDefault();
         close();
       }
     });

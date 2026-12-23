@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#10141d">
+<title>Phone scanner · Deckadence</title>
+<link rel="stylesheet" href="/static/vendor/fontawesome/css/all.min.css">
+<link rel="stylesheet" href="/static/scanner/scanner.css?v=6">
+<link rel="stylesheet" href="/static/scanner/phone.css?v=1">
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand"><svg width="29" height="29" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8V5q0-2 2-2h3m8 0h3q2 0 2 2v3m0 8v3q0 2-2 2h-3m-8 0H5q-2 0-2-2v-3"/><rect x="8" y="6.5" width="8" height="11" rx="1.4"/><path d="M5 12h14"/></svg>Deckadence</div>
+    <button id="leave" class="plain" hidden>Disconnect</button>
+  </header>
+  <section id="login">
+    <div class="badge"><i class="fa-solid fa-mobile-screen-button"></i><i class="fa-solid fa-link"></i><i class="fa-solid fa-desktop"></i></div>
+    <h1>Connect your phone</h1>
+    <p>Open <b>Card Catalogue → Phone</b> on your computer. Enter the code shown there.</p>
+    {% if live_url %}
+    <a class="primary" id="openLive" href="{{ live_url }}">Open live camera <i class="fa-solid fa-arrow-right"></i></a>
+    <p class="note">Your computer is set to Live camera. Use the trusted camera link above. For photos, select Take photos on the computer first.</p>
+    {% else %}
+    <form id="join"><label for="pin">Pairing code</label>
+      <input id="pin" name="pin" type="text" inputmode="numeric" maxlength="9" autocomplete="one-time-code" required placeholder="0000 0000">
+      <button class="primary" id="pair">Connect <i class="fa-solid fa-arrow-right"></i></button>
+    </form>
+    <p class="note">{% if request.is_secure %}The camera starts only when you tap Start camera. Only the guide is sent to this computer.{% else %}Photo mode uses local HTTP. Only connect on a trusted network. For a live view, select Live camera on your computer.{% endif %}</p>
+    {% endif %}
+    <p id="loginError" role="alert"></p>
+  </section>
+  <section id="session" hidden>
+    <div id="strip"><span id="connection" role="status">Connected</span><b id="count">0 cards</b></div>
+    <div id="workspace">
+      {% include "_scanner_camera.html" %}
+      <div id="photoMode" hidden>
+        <img id="photo" alt="Last photo" hidden>
+        <div id="photoStart">
+          <i class="fa-solid fa-camera"></i>
+          <h2 id="photoTitle">Take a card photo</h2>
+          <p id="photoText">Fill the frame with one card. Keep its name and the small number at the bottom in view.</p>
+        </div>
+      </div>
+      <div id="summary">
+        <div class="info-bar"><span id="feedback" role="status">Ready</span><button class="plain" id="switchMode">Take a photo</button></div>
+        <section id="result" aria-live="polite">
+          <div><small id="resultLabel">Last scan</small><strong id="cardName">No scans yet</strong><span id="edition">Cards appear on your computer.</span></div>
+          <select id="finishPick" aria-label="Finish" hidden><option>Regular</option><option>Foil</option><option>Etched</option></select>
+        </section>
+        <button id="retry" hidden>Retry sending photo</button>
+        <div class="foot"><span>Finish the batch on your computer.</span><button id="changeCard" class="plain" hidden>Change card</button></div>
+      </div>
+    </div>
+  </section>
+  <input id="file" type="file" accept="image/*" capture="environment" hidden>
+  <dialog id="changeDialog" aria-labelledby="changeTitle">
+    <div class="info-bar"><h2 id="changeTitle">Change card</h2><button id="cancelEdit" class="plain">Cancel</button></div>
+    <form id="searchForm"><input id="query" type="search" autocomplete="off" maxlength="100" placeholder="Card name, set or number" aria-label="Card name, set or number">
+      <button class="primary" aria-label="Search"><i class="fa-solid fa-magnifying-glass"></i></button>
+    </form>
+    <p id="searchInfo" role="status">Select the correct printing for this scan.</p>
+    <div id="matches"></div>
+  </dialog>
+  <dialog id="devices"><form method="dialog"><h2>Camera</h2><div id="sources"></div><button>Cancel</button></form></dialog>
+</main>
+<script src="/static/scanner/lens.js?v=6"></script>
+<script src="/static/scanner/camera.js?v=6"></script>
+<script src="/static/scanner/phone.js?v=1"></script>
+</body></html>

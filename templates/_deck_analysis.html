@@ -1,0 +1,35 @@
+<style>
+  @font-face {font-family:DeckMana;src:url("{{ url_for('static', filename='fonts/Mana.ttf') }}")}
+</style>
+<div id="deck-analysis-host" data-url="{{ url_for('commander.deck_analysis',deck_id=0) }}"
+     data-art="{{ url_for('commander.index') }}/art/"
+     data-image="{{ url_for('chaos_card_image',card_uuid='CARD_UUID') }}">
+  <template shadowrootmode="open">
+    <link rel="stylesheet" href="{{ url_for('static', filename='vendor/fontawesome/css/all.min.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='commander/studio.css',v='analysis-1') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='commander/paper.css',v='tags-1') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/deck_analysis.css',v='competitive-22') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/deck_opening.css',v='1') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/deck_win_conditions.css',v='2') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/deck_strategy.css',v='2') }}">
+    <dialog id="deckAnalysis" aria-labelledby="da-title">
+      <header id="da-banner"></header>
+      <nav id="da-nav" aria-label="Analysis sections"></nav>
+      <div id="da-scroll">
+        <div id="da-panel"></div>
+        <div id="da-chart-host" hidden>{% include "_stats_modal.html" %}</div>
+      </div>
+      <footer id="da-footer"></footer>
+    </dialog>
+    <dialog id="details" aria-labelledby="detail-title"></dialog>
+  </template>
+</div>
+<script src="{{ url_for('static', filename='js/stats_modal.js',v='embedded-1') }}"></script>
+<script src="{{ url_for('static', filename='commander/reports.js',v='local-1') }}"></script>
+<script src="{{ url_for('static', filename='js/deck_analysis_model.js',v='9') }}"></script>
+<script src="{{ url_for('static', filename='js/deck_opening.js',v='1') }}"></script>
+<script src="{{ url_for('static', filename='js/deck_play_patterns.js',v='plans-42') }}"></script>
+<script src="{{ url_for('static', filename='js/deck_win_conditions.js',v='conditions-42') }}"></script>
+<script src="{{ url_for('static', filename='js/deck_strategy.js',v='connive-38') }}"></script>
+<script src="{{ url_for('static', filename='js/deck_score_trial.js',v='changer-36') }}"></script>
+<script src="{{ url_for('static', filename='js/deck_analysis.js',v='evidence-42') }}"></script>

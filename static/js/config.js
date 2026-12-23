@@ -737,6 +737,9 @@ function initializeSettingsConsole() {
         "Card and set information stored on this computer.",
       showSave: false,
     },
+    commander_scoring: {
+      description: "Choose which online services can score Commander decks.",
+    },
     draft_modes: {
       description:
         "Choose the Chaos Draft experience used when opening Play → Draft.",
@@ -816,7 +819,7 @@ function initializeSettingsConsole() {
       key: "cards",
       eyebrow: "COLLECTION",
       title: "Card Settings",
-      description: "Manage personal card tags across all printings, decks, and sets.",
+      description: "Manage personal card tags.",
       iconClass: "fa-solid fa-tags",
       sections: ["card_tracking_tags"],
       parent: "form",
@@ -873,9 +876,10 @@ function initializeSettingsConsole() {
       eyebrow: "ADMINISTRATION",
       title: "Advanced",
       description:
-        "Export retention, backups, image tools, diagnostics, and destructive maintenance tools.",
+        "Card scoring, export retention, backups, image tools, diagnostics, and maintenance.",
       iconClass: "fa-solid fa-toolbox",
       sections: [
+        "commander_scoring",
         "exports",
         "backup",
         "image_maintenance",

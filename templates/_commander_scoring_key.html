@@ -1,0 +1,21 @@
+{% set key_source = commander_key_source() %}
+<div class="scoring-key" data-source="{{ key_source }}" data-url="{{ url_for('commander.scoring_key') }}">
+  {% if not commander_key_local() %}
+    <p class="hint">Manage the scoring API key on the computer running Deckadence.</p>
+  {% elif key_source == 'environment' %}
+    <p class="hint">ScryCheck is enabled through SCRYCHECK_API_KEY. Manage this key in the server environment.</p>
+  {% else %}
+    <label>ScryCheck API key
+      <input type="password" autocomplete="off" spellcheck="false" autocapitalize="off"
+             placeholder="sc_live_…" maxlength="510" aria-describedby="keyHint">
+    </label>
+    <p class="hint" id="keyHint">Deckadence saves this optional key in your system credential store for all deck lists.
+      Choosing ScryCheck for scoring can make submitted decklists public.
+      <a href="https://scrycheck.com/docs/api" target="_blank" rel="noopener noreferrer">API details ↗</a></p>
+    <div class="actions">
+      <button type="button" class="action-button primary" data-save-key>Save key</button>
+      <button type="button" class="action-button secondary-button" data-remove-key hidden>Remove key</button>
+    </div>
+    <div role="status" class="hint"></div>
+  {% endif %}
+</div>

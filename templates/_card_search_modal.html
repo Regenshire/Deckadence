@@ -55,8 +55,25 @@
 <small class="card-search-sr-only" id="customDraftSearchSetCodeHelp">Separate multiple codes with commas.</small>
 </label>
           <label id="customDraftRecentSetsField" class="custom-draft-filter-field hidden"><span class="card-search-sr-only">Recent sets</span><select class="custom-draft-filter-input" id="customDraftRecentSets" aria-label="Recent sets"><option value="">Recent sets…</option></select></label>
-          <label class="card-search-printing-scope" title="Find cards using the search filters, then show every printing from all sets when expanded."><input type="checkbox" id="customDraftSeeAnyPrinting" aria-describedby="customDraftSeeAnyPrintingHelp" /><span>See any printing</span></label>
-          <span id="customDraftSeeAnyPrintingHelp" class="card-search-sr-only">Search filters choose the cards. Expand a card to load all its printings, including other sets.</span>
+          <div id="customDraftCatalogueFilter" data-matches-url="{{ url_for('catalogue.match_printings') }}">
+            <label class="card-search-printing-scope">
+              <input type="checkbox" id="customDraftCatalogueOnly" aria-controls="customDraftCatalogueOptions" aria-expanded="false" />
+              <span>Cards in Card Catalogue Only</span>
+            </label>
+            <label id="customDraftCatalogueOptions" class="custom-draft-filter-field hidden">
+              <span>Catalogue status</span>
+              <select id="customDraftCatalogueStatus" class="custom-draft-filter-input" aria-describedby="customDraftCatalogueHelp">
+                <option value="available">Owned + Proxy</option>
+                <option value="owned">Owned</option>
+                <option value="proxy">Proxy</option>
+                <option value="wish">Wish list</option>
+                <option value="all">All statuses</option>
+              </select>
+              <small id="customDraftCatalogueHelp">Excludes assigned copies and binders left out of Upgrades.</small>
+            </label>
+          </div>
+          <label class="card-search-printing-scope" title="Expand across sets while keeping any catalogue restriction."><input type="checkbox" id="customDraftSeeAnyPrinting" aria-describedby="customDraftSeeAnyPrintingHelp" /><span>See any printing</span></label>
+          <span id="customDraftSeeAnyPrintingHelp" class="card-search-sr-only">Expand a card to load printings from other sets. Catalogue filters still apply.</span>
 <div class="custom-draft-filter-field custom-draft-multi-select" data-placeholder="Any" id="customDraftSearchRarityFilter">
 <span>Rarity</span>
 <button aria-expanded="false" aria-haspopup="true" class="custom-draft-multi-select-button" type="button">
@@ -325,7 +342,7 @@
 </div></div>
 </div>
 {% if card_image_picker %}
-<script src="{{ url_for('static', filename='js/card_search_modal.js', v='release-dates-1') }}"></script>
+<script src="{{ url_for('static', filename='js/card_search_modal.js', v='catalogue-filter-1') }}"></script>
 <script src="{{ url_for('static', filename='js/dialog_focus.js', v='overlay-performance-2') }}"></script>
 </body>
 </html>

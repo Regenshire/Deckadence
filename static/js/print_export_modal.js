@@ -101,6 +101,7 @@
     let activePdfFilename = "";
     let progressPollTimer = 0;
     let progressPollInFlight = false;
+    let activeProgressId = "";
 
     const labelLocation = getElement("printExportLabelLocation");
     const labelLocationRow = getElement("printExportLabelLocationRow");
@@ -320,6 +321,7 @@
     }
 
     function stopProgressPolling() {
+      activeProgressId = "";
       if (progressPollTimer) {
         window.clearInterval(progressPollTimer);
         progressPollTimer = 0;
@@ -329,7 +331,7 @@
     }
 
     async function pollProgress(progressId) {
-      if (!progressUrl || !progressId || progressPollInFlight) {
+      if (!progressUrl || !progressId || progressId !== activeProgressId || progressPollInFlight) {
         return;
       }
 
@@ -353,7 +355,7 @@
 
         const payload = await response.json();
 
-        if (!payload.ok || !payload.found) {
+        if (progressId !== activeProgressId || !payload.ok || !payload.found) {
           return;
         }
 
@@ -372,6 +374,7 @@
 
     function startProgressPolling(progressId) {
       stopProgressPolling();
+      activeProgressId = progressId;
 
       if (!progressUrl || !progressId) {
         return;
@@ -499,6 +502,7 @@
       modal.setAttribute("aria-hidden", isVisible ? "false" : "true");
       if (isVisible) printTuning?.beginJob();
       else printTuning?.close();
+      config.onVisibilityChange?.(isVisible);
     }
 
     function setSettingsVisible(isVisible) {
@@ -515,6 +519,7 @@
     }
 
     function setButtonsWorking(isWorking) {
+      config.onWorkingChange?.(isWorking);
       const clearPrinted = document.getElementById("printExportClearPrinted");
       if (clearPrinted) clearPrinted.disabled = Boolean(isWorking);
       [printButton, exportZipButton, openButton].forEach(function (button) {
@@ -810,6 +815,7 @@
       startProgressPolling(progressId);
 
       window.setTimeout(function () {
+        if (progressId !== activeProgressId) return;
         updateStatus(
           "generate",
           isExport ? "Generating Zip Export" : "Generating PDF",

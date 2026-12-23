@@ -10,6 +10,11 @@ Deckadence is a self-hosted local web application for creating, managing, printi
 
 Deckadence runs on your own PC and opens in a web browser. Your Deckadence database, settings, custom sets, decks, cached images, and generated files are stored locally with the application. No account or hosted Deckadence service is required. You can also open Deckadence from a phone, tablet, or another computer on the same local network.
 
+## Version 3.5.0
+
+- Use the [Card Catalogue scanner](docs/live-card-scanner.md) with a webcam or a paired phone. The Windows and Linux releases include all six scanner models for local recognition. Review the batch and correct individual cards before adding them.
+- [Commander Decks](docs/commander-decks.md) uses Deckadence scoring by default. You can enable ArcMind and EDHPowerLevel individually under **Config → Advanced → Card Scoring**.
+
 ## Version 3.4.3: Built-in MPCFill and Graceful Startup
 
 MPCFill Browser is now included in Deckadence. Open **Browse MPCFill** from a card's **Alternate Image Settings**, or use **Auto Select MPCFill Best** for a deck, custom set, or pack. No plugin installation is needed. Existing favorites, saved selections, cached artwork, and applied alternate images are retained when upgrading.
@@ -51,6 +56,7 @@ These improvements are delivered by the Deckadence application and its bundled S
 - **Build custom sets, cubes, and drafts.** Create custom draft sets and chaos draft pools that use cards from any set.
 - **Run Chaos Drafts and manage packs.** Open boosters in the Chaos draft mode, build pre-printed pack pools, track opened packs, and use campaign and draft-testing tools.
 - **Build and manage decks.** Use the Deck Builder to organize cards, change printings, manage sideboards and basic lands, and prepare decks for playtesting or proxy printing.
+- **Choose a Commander deck.** Open [Commander Decks](docs/commander-decks.md) under Cards → Decks to import a public Moxfield profile, compare provider scores, randomly draw decks, and print report cards with your usual cutting templates.
 - **Pack Openings.** Use the Pack Simulator to get a virtual fix on opening packs! You can use it to see what sort of cards could be open, and how much you are likely to lose if you open a bunch of them. The recommendation from everyone is to Buy Singles. Hopefully this help fullfill that itch!
 - **Create high-quality proxy print files.** Generate PDFs using configurable print templates, card backs, bleed, cutting guides, multi-card sheets, pack labels, and Silhouette-compatible layouts.
 - **Control card artwork and printings.** Use existing artwork, select alternate printings, use alternate image sources, and optionally install AI upscaling plugins for higher-resolution proxy images.
@@ -324,7 +330,7 @@ Deckadence is written in Python and uses a local web interface. The packaged Win
 
 The packaged application uses **Waitress** as its local HTTP server and **Flask** as the application framework. Application data is stored locally using **SQLite** and normal files inside the Deckadence installation.
 
-For development from source, Python 3.12 64-bit is recommended. Exact package versions are maintained in `requirements.txt`.
+For development from source, Python 3.12 64-bit is recommended. Package versions are maintained in `requirements.txt` and `scanner/requirements.txt`. See [scanner model setup](docs/live-card-scanner.md#building-and-verifying-a-release) to use the trained models from a source checkout.
 
 Deckadence is intended for personal local network use only. It is not intended for use as an internet service. We recommending closing the application when not in use.
 
@@ -336,6 +342,7 @@ Deckadence is intended for personal local network use only. It is not intended f
 - **Werkzeug** - Flask HTTP and utility support
 - **Pillow** - card, artwork, and image processing
 - **ReportLab** - PDF creation and print layouts
+- **Playwright** - EDHPowerLevel and ArcMind lookups and Commander report rendering using installed Edge, Chrome or Playwright Chromium. [ScryCheck](docs/commander-decks.md#enable-scrycheck) uses a separate server API key.
 - **pypdf** - PDF processing and combination
 - **Requests / urllib3** - downloads and communication with supported third-party data services
 - **qrcode / Pillow** - QR-code support
@@ -353,7 +360,7 @@ For developers or advanced users:
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
+python -m pip install -r requirements.txt -r scanner/requirements.txt
 python app.py
 ```
 

@@ -1,8 +1,8 @@
 # *** SETTINGS - App Defaults and Adjustable Values ***
 import secrets
 
-# Deckadance App Version
-APP_VERSION = "3.4.3"
+# Deckadence app version
+APP_VERSION = "3.5.0"
 
 # Card sizes (millimeters)
 STANDARD_CARD_WIDTH_MM = 63.0
@@ -406,6 +406,8 @@ DEFAULT_CONFIG = {
 
     "display_pack_prices": "1",
     "check_new_releases": "1",
+    "commander_arcmind_enabled": "0",
+    "commander_edh_enabled": "0",
     "pack_price_source": "manapool",
     "simulator_value_source": "lower",
 }

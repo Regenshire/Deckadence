@@ -1574,7 +1574,14 @@ html[data-theme] .app-shell .settings-flat-screen .settings-category {
 }
 
 /* Compact database summary, with source information and activity on demand. */
-#section_card_database [hidden] { display: none !important; }
+#section_commander_scoring [hidden], #section_card_database [hidden] { display: none !important; }
+.scoring-key { display: grid; gap: 12px; }
+.scoring-key input { display: block; margin-top: 6px; width: min(100%, 32rem); min-height: 40px; padding: 8px 12px;
+  border-radius: 8px; background: var(--panel-2); color: inherit; border: 1px solid var(--border); }
+.scoring-key .hint { margin: 0; font-size: .9rem; line-height: 1.5; color: var(--muted); }
+.scoring-key .hint:empty { display: none; }
+.scoring-key .actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.scoring-key .action-button { width: auto; margin: 0; }
 .database-header-status { display: flex; align-items: center; gap: 16px; }
 .database-status-badge {
   display: inline-flex; align-items: center; gap: 7px; padding: 5px 10px; border-radius: 20px;

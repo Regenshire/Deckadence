@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% block title %}Card Catalogue · Deckadence{% endblock %}
+{% block page_styles %}
+{% for sheet in ['card_views','card_search_theme','alternate_image_modal','print_export_modal','image_compare'] %}
+<link rel="stylesheet" href="{{ url_for('static',filename='css/' ~ sheet ~ '.css') }}">
+{% endfor %}
+<style>
+  #catalogue { width:100%; min-width:0; display:block }
+  #catalogue:has(template) { min-height:560px }
+  @media(min-width:761px) { #catalogueCardContextMenu { width:264px } }
+  #catalogueAddFields:not([hidden]) { display:grid; grid-template-columns:1.15fr .75fr 1fr 1.5fr 2fr; gap:10px; margin-top:10px }
+  #catalogueAddFields label { display:grid; gap:4px; font-size:12px; font-weight:600; min-width:0 }
+  #catalogueAddFields .custom-draft-filter-input { width:100%; min-width:0; height:36px; padding:6px 10px; font-size:14px; font-weight:400; box-sizing:border-box }
+  #catalogueAddFields select:disabled { opacity:.55 }
+  @media(max-width:720px) {
+    #catalogueAddFields:not([hidden]) { grid-template-columns:1.3fr .9fr 1.1fr; gap:6px }
+    #catalogueAddFields label:last-child { grid-column:span 2 }
+  }
+</style>
+{% endblock %}
+{% block content %}
+<div id="catalogue" data-url="{{ url_for('catalogue.index') }}"
+     data-search="{{ url_for('card_library_search') }}"
+     data-print="{{ url_for('catalogue.print_cards') }}"
+     data-upscale="{{ url_for('chaos_card_upscale_control',card_uuid='__CARD__') }}">
+<template shadowrootmode="open">
+<link rel="stylesheet" href="{{ url_for('static',filename='vendor/fontawesome/css/all.min.css') }}">
+<link rel="stylesheet" href="{{ url_for('static',filename='commander/studio.css',v='analysis-1') }}">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/card_collection.css',v='4') }}">
+<div id="shell" inert>
+<main>
+  <div class="intro">
+    <h1>Card Catalogue</h1>
+    <div class="topbuttons">
+      <button class="plain" id="undo" data-do="undo" hidden><i class="fa-solid fa-rotate-left"></i> Undo</button>
+      <button data-do="export" title="Export current results as CSV"><i class="fa-solid fa-download"></i> <span>Export</span></button>
+      <button data-do="scan" title="Scan cards with your camera"><i class="fa-solid fa-camera"></i> Scan cards <span id="pendingScans" hidden></span></button>
+      {% if request.host.split(':')[0] in ['localhost','127.0.0.1'] %}<button data-do="phone-scan" id="pairFromCatalogue" title="Scan with a phone camera"><i class="fa-solid fa-mobile-screen-button"></i> Phone</button>{% endif %}
+      <button data-do="add" class="primary"><i class="fa-solid fa-plus"></i> Add cards</button>
+    </div>
+  </div>
+  <div id="workspace">
+    <aside class="panel" id="sidebar" aria-label="Organize catalogue"></aside>
+    <section class="panel" id="catalog" aria-label="Inventory">
+      <div class="bar">
+        <div class="line">
+          <button class="mobile-nav" data-do="browse" aria-label="Browse catalogues and binders"><i class="fa-solid fa-bars"></i></button>
+          <label class="search"><i class="fa-solid fa-magnifying-glass"></i><input id="query" type="search" placeholder="Search cards, sets or tags" aria-label="Search catalogue" autocomplete="off" spellcheck="false"><kbd>/</kbd></label>
+          <button id="filterButton" data-do="filters" aria-expanded="false" aria-controls="catalogueFilters" aria-label="Filters"><i class="fa-solid fa-sliders"></i><span>Filters</span><b></b></button>
+          <div class="scorers" id="views" role="group" aria-label="View">
+            <button data-do="view" data-id="list" aria-label="List view" title="List view" aria-pressed="true"><i class="fa-solid fa-list"></i></button>
+            <button data-do="view" data-id="grid" aria-label="Grid view" title="Grid view" aria-pressed="false"><i class="fa-solid fa-grip"></i></button>
+          </div>
+        </div>
+        <section id="catalogueFilters" aria-label="Catalogue filters" hidden>
+          <div class="custom-draft-current-filter-header">
+            <strong>Filters</strong>
+            <button type="button" data-do="resetFilters">Clear Filters</button>
+            <button type="button" data-do="filters" title="Collapse Filters" aria-label="Collapse Filters"><i class="fa-solid fa-chevron-up"></i></button>
+          </div>
+          <div id="catalogueFilterFields" class="custom-draft-filter-grid"></div>
+        </section>
+        <div id="chips"></div>
+        <div id="context"></div>
+      </div>
+      <div id="scroll"><div id="results">Loading catalogue…</div></div>
+      <footer id="pager"></footer>
+    </section>
+    <aside id="inspector" class="panel" aria-label="Selected card"></aside>
+  </div>
+</main>
+</div>
+<div id="hover" hidden></div>
+<dialog id="popup" aria-labelledby="modalTitle"></dialog>
+<dialog id="zoom" aria-label="Card preview"></dialog>
+<div id="notice" role="status" hidden></div>
+<div class="sr" id="updates" aria-live="polite"></div>
+</template>
+</div>
+{% include "_catalogue_scanner.html" %}
+<div id="catalogueCardContextMenu" class="imomir-card-context-menu hidden" aria-hidden="true">
+  {% macro action(key, label) -%}
+    <button type="button" class="imomir-card-context-menu-item" data-card-context-action="{{ key }}">{{ label }}</button>
+  {%- endmacro %}
+  {{ action("edit", "Edit Entry") }}
+  {{ action("reprint", "Change Printing") }}
+  <div class="foil-context-group">
+    <button type="button" class="imomir-card-context-menu-item" data-card-context-action="foil" data-foil-expand aria-expanded="false" aria-haspopup="true">Set Foil</button>
+    <div class="foil-context-choices" hidden>
+      {{ action("foil", "Foil") }}
+      {{ action("etched", "Etched") }}
+      {{ action("regular", "Remove Foil") }}
+    </div>
+  </div>
+  {{ action("alternate", "Alternate Image Settings") }}
+  {% if global_card_upscaling_control_enabled %}{{ action("upscale", "Upscale Image") }}{% endif %}
+  <div class="imomir-card-context-menu-divider"></div>
+  {{ action("assign", "Assign to Deck") }}
+  {{ action("acquire", "Mark Owned") }}
+  {{ action("split", "Split Copies") }}
+  {{ action("printCard", "Print Card") }}
+  {{ action("printSelected", "Print Selected") }}
+  {{ action("delete", "Remove Entry") }}
+</div>
+{% with print_export_catalogue=true, print_export_subject_label='selection', print_export_hide_pack_labels=true %}
+  {% include "_print_export_modal.html" %}
+{% endwith %}
+{% include "_card_search_modal.html" %}
+{% include "_custom_card_modal.html" %}
+{% include "_alternate_image_modal.html" %}
+{% endblock %}
+{% block page_scripts_after_app %}
+<script src="{{ url_for('static',filename='js/alternate_image_modal.js',v='card-back-picker-1') }}"></script>
+<script src="{{ url_for('static',filename='js/custom_draft_search_phrases.js') }}"></script>
+<script src="{{ url_for('static',filename='js/custom_card_modal.js',v='2') }}"></script>
+<script src="{{ url_for('static',filename='js/card_search_modal.js',v='catalogue-filter-1') }}"></script>
+<script src="{{ url_for('static',filename='js/print_export_modal.js',v='print-tuning-1') }}"></script>
+{% if global_card_upscaling_control_enabled %}
+<script src="{{ url_for('static',filename='js/image_compare.js',v='legal-1') }}"></script>
+{% endif %}
+<script src="{{ url_for('static',filename='commander/reports.js') }}"></script>
+<script src="{{ url_for('static',filename='js/card_sorting.js') }}"></script>
+<script src="{{ url_for('static',filename='js/catalogue_inventory.js',v='2') }}"></script>
+{% for script in ['lens','camera','phone_host','scanner'] %}
+<script src="{{ url_for('static',filename='scanner/' ~ script ~ '.js',v='6') }}"></script>
+{% endfor %}
+<script src="{{ url_for('static',filename='js/card_collection.js',v='scan-2') }}"></script>
+{% endblock %}

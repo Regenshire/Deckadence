@@ -18,7 +18,7 @@
 
 <link
   rel="stylesheet"
-  href="{{ url_for('static', filename='css/deckbuilder.css', v='builder-print-selected-1') }}"
+  href="{{ url_for('static', filename='css/deckbuilder.css', v='scorers-1') }}"
 />
 <link
   rel="stylesheet"
@@ -254,6 +254,9 @@
             >
               Print Selected
             </button>
+            <a class="deckbuilder-print-menu-item" id="commanderPrintLink"
+               href="{{ url_for('commander.index', deck=deckbuilder.deck_id, view='print') }}"
+               {% if selected_deck_format != 'commander' %}style="display:none"{% endif %}>Print Report Card</a>
           </div>
         </div>
 
@@ -310,6 +313,15 @@
       </div>
 
       <div class="deckbuilder-toolbar-row deckbuilder-toolbar-row-bottom">
+        <select id="commanderScorer" data-key-ready="{{ 1 if commander_key_source() else 0 }}" aria-label="Commander scoring provider" title="Commander scoring provider" style="display:none"></select>
+        <a class="commander-report-link" id="commanderReportLink"
+           aria-label="Open Commander report card"
+           href="{{ url_for('commander.index', deck=deckbuilder.deck_id) }}"
+           data-report-url="{{ url_for('commander.report', deck_id=deckbuilder.deck_id) }}"
+           title="Open the report card. Complete lists are scored automatically."
+           {% if selected_deck_format != 'commander' %}style="display:none"{% endif %}>
+          <i class="fa-solid fa-crown"></i> <span>Report Card</span>
+        </a>
         <div class="deckbuilder-header-icon-group">
           <button
             type="button"
@@ -374,6 +386,13 @@
               alt=""
               aria-hidden="true"
             />
+          </button>
+          <button type="button" class="deckbuilder-header-icon-button" id="commanderSyncDeck"
+                  title="Sync from Moxfield including deck name and cards"
+                  aria-label="Sync from Moxfield"
+                  data-url="{{ url_for('commander.moxfield', deck_id=deckbuilder.deck_id, operation='deck') }}"
+                  {% if selected_deck_format != 'commander' %}style="display:none"{% endif %}>
+            <i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i>
           </button>
           {% else %}
           <button
@@ -1361,7 +1380,6 @@
     {% endif %}
   </div>
 
-  {% include "_stats_modal.html" %}
   {% set print_export_defaults = deckbuilder.print_export_defaults %} {% set
   print_export_subject_label = "deck" %} {% set
   print_export_include_sideboard_option = true %} {% set
@@ -1575,13 +1593,15 @@
 
 <script src="{{ url_for('static', filename='js/custom_draft_search_phrases.js') }}"></script>
 <script src="{{ url_for('static', filename='js/custom_card_modal.js', v='2') }}"></script>
-<script src="{{ url_for('static', filename='js/card_search_modal.js', v='release-dates-1') }}"></script>
+<script src="{{ url_for('static', filename='js/card_search_modal.js', v='catalogue-filter-1') }}"></script>
 <script src="{{ url_for('static', filename='js/print_export_modal.js', v='print-tuning-1') }}"></script>
 <script src="{{ url_for('static', filename='js/moxfield_sync.js') }}"></script>
 
-<script src="{{ url_for('static', filename='js/stats_modal.js', v='analysis-multicolor-3') }}"></script>
+{% include "_deck_analysis.html" %}
 <script src="{{ url_for('static', filename='js/card_flip.js', v='custom-backs-1') }}"></script>
-<script src="{{ url_for('static', filename='js/deckbuilder.js', v='analysis-snapshot-2') }}"></script>
+<script src="{{ url_for('static', filename='js/deckbuilder.js', v='deck-analysis-3') }}"></script>
+<script data-scorers='{{ commander_scorers()|tojson }}' src="{{ url_for('static', filename='commander/scoring.js', v='scorers-2') }}"></script>
+<script src="{{ url_for('static', filename='commander/builder.js', v='notes-1') }}"></script>
 
 {% endblock %} {% block page_scripts_after_app %} {% if
 global_card_upscaling_control_enabled %}

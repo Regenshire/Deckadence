@@ -1,0 +1,9 @@
+# Required for release builds, alongside the main project requirements.
+opencv-python==4.14.0.94
+rapidocr-onnxruntime==1.4.4
+onnxruntime==1.32.0; python_version >= "3.11"
+# The Ubuntu 22.04 release environment uses Python 3.10.
+onnxruntime==1.23.2; python_version == "3.10"
+# Optional scoped HTTPS service for a paired phone camera.
+cheroot==11.1.2
+cryptography==49.0.0

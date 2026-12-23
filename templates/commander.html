@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Commander Decks · Deckadence{% endblock %}
+{% block page_styles %}
+<link rel="stylesheet" href="{{ url_for('static',filename='css/print_export_modal.css',v='inkjet-6') }}">
+<style>
+  @font-face { font-family:Beleren; src:url("{{ url_for('static', filename='fonts/BelerenProxy-Bold.ttf') }}") }
+  @font-face { font-family:Plantin; src:url("{{ url_for('static', filename='fonts/PlantinMTProRg.TTF') }}") }
+  #commander-studio { width:100%; min-width:0 }
+</style>
+{% endblock %}
+{% block content %}
+<div id="commander-studio" data-url="{{ url_for('commander.index') }}"
+     data-builder="{{ url_for('deckbuilder_open',deck_id=0) }}" data-manage="{{ url_for('deckbuilder_index') }}">
+  <template shadowrootmode="open">
+    <link rel="stylesheet" href="{{ url_for('static',filename='vendor/fontawesome/css/all.min.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static',filename='commander/studio.css',v='analysis-1') }}">
+    <link rel="stylesheet" href="{{ url_for('static',filename='commander/paper.css',v='tags-1') }}">
+    <main class="wrap" id="app"><div class="empty">Loading Commander decks…</div></main>
+    <dialog id="modal" aria-labelledby="dialog-title"></dialog>
+    <template id="keyTemplate">{% include "_commander_scoring_key.html" %}</template>
+    <div id="toast" role="status" aria-live="polite"></div>
+  </template>
+</div>
+{% with print_export_pdf_only=true %}{% include "_print_export_modal.html" %}{% endwith %}
+<script defer src="{{ url_for('static',filename='js/print_export_modal.js',v='commander-1') }}"></script>
+<script id="commander-options" type="application/json">{{ options|tojson }}</script>
+<script data-scorers='{{ commander_scorers()|tojson }}' defer src="{{ url_for('static',filename='commander/scoring.js',v='scorers-2') }}"></script>
+{% include "_deck_analysis.html" %}
+<script defer src="{{ url_for('static',filename='commander/studio.js',v='local-4') }}"></script>
+{% endblock %}

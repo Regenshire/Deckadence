@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-theme-scheme="dark">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Change card</title>
+{% for css in ['style','card_sizes','card_search_theme','themes'] %}
+<link rel="stylesheet" href="/static/css/{{ css }}.css">
+{% endfor %}
+<style>
+html,body {margin:0;background:transparent}
+#customDraftImageFaceField, .card-search-more-wrap {display:none!important}
+#customDraftCardSearchOverlay {background:transparent}
+</style>
+</head>
+<body data-search="{{ url_for('catalogue_scanner.library') }}" class="card-image-picker-page" data-sizes='{{ global_card_size_percentages|tojson }}'>
+{% include "_card_search_modal.html" %}
+<script src="{{ url_for('static',filename='scanner/picker.js',v='1') }}"></script>
+<script src="/static/js/card_sizes.js"></script>
+<script src="/static/js/card_search_modal.js"></script>
+<script src="/static/js/dialog_focus.js"></script>
+</body></html>

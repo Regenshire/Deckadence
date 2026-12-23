@@ -92,10 +92,10 @@
   "use strict";
   const model = window.DeckadenceAnalysisModel;
   function init(config = {}) {
-    const root = document.getElementById("statsModal");
+    const root = config.root || document.getElementById("statsModal");
     if (!root) return {open() {}, close() {}, isOpen: () => false};
     if (root.analysisController) return root.analysisController;
-    document.body.appendChild(root);
+    if (!config.embedded) document.body.appendChild(root);
     const $ = selector => root.querySelector(selector);
     const $$ = selector => [...root.querySelectorAll(selector)];
     const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"}[c]));
@@ -304,7 +304,7 @@ function renderRanks(nonTokens){const spells=model.unique(nonTokens.filter(c=>!c
       try {
         const rawCards = await Promise.resolve(config.getCards?.() || []);
         if (current !== requestId || !isOpen()) return;
-        const ids = [...new Set(rawCards.map(c => String(c.cardUuid || c.card_uuid || "")).filter(Boolean))].filter(id => !metadata.has(id));
+        const ids = config.embedded ? [] : [...new Set(rawCards.map(c => String(c.cardUuid || c.card_uuid || "")).filter(Boolean))].filter(id => !metadata.has(id));
         for (let start = 0; start < ids.length; start += 400) {
           const response = await fetch(root.dataset.cardsUrl,{method:"POST",headers:{"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify({card_uuids:ids.slice(start,start+400)}),signal:requestController.signal});
           const payload = await response.json();
@@ -331,14 +331,14 @@ function renderRanks(nonTokens){const spells=model.unique(nonTokens.filter(c=>!c
       config.beforeOpen?.(); previousFocus = document.activeElement; previousOverflow = document.body.style.overflow;
       document.body.style.overflow = "hidden"; metadata.clear();
       root.classList.remove("hidden"); root.setAttribute("aria-hidden","false");
-      render(); $(".an-close").focus(); loadSnapshot();
+      render(); if (!config.embedded) $(".an-close").focus(); loadSnapshot();
     }
     function close() {
       if (!isOpen()) return;
       requestId++; requestController?.abort();
       root.classList.add("hidden"); root.setAttribute("aria-hidden","true"); root.setAttribute("aria-busy","false");
       document.body.style.overflow = previousOverflow;
-      if (previousFocus?.isConnected) previousFocus.focus({preventScroll:true});
+      if (!config.embedded && previousFocus?.isConnected) previousFocus.focus({preventScroll:true});
     }
     $("#an-scope").onchange = e => change({scope:e.target.value});
     $("#an-count").onchange = e => change({count:e.target.value});
@@ -358,6 +358,7 @@ function renderRanks(nonTokens){const spells=model.unique(nonTokens.filter(c=>!c
     document.getElementById(config.openButtonId)?.addEventListener("click",open);
     document.addEventListener("keydown",event => {
       if (!isOpen()) return;
+      if (config.embedded && (!inspection || event.key !== "Escape" || !event.composedPath().includes(root))) return;
       if (event.key === "Escape") {
         event.preventDefault(); event.stopImmediatePropagation();
         if (inspection) { inspection = null; $("#an-inspector").hidden = true; $(".an-close").focus(); } else close();

@@ -170,7 +170,7 @@
             </div>
 
             <div
-              class="app-nav-menu {% if request.endpoint in ['deckbuilder_index', 'deckbuilder_open', 'deckbuilder_new', 'deck_roulette', 'campaign_chaos_test_draft_deck_builder', 'sets', 'campaign_chaos_packs_manage', 'campaign_chaos_packs', 'campaign_chaos_pack_detail', 'print_packages_index', 'print_package_detail'] %}app-nav-menu-active{% endif %}"
+              class="app-nav-menu {% if request.endpoint in ['deckbuilder_index', 'deckbuilder_open', 'deckbuilder_new', 'commander.index', 'catalogue.index', 'deck_roulette', 'campaign_chaos_test_draft_deck_builder', 'sets', 'campaign_chaos_packs_manage', 'campaign_chaos_packs', 'campaign_chaos_pack_detail', 'print_packages_index', 'print_package_detail'] %}app-nav-menu-active{% endif %}"
             >
               <div
                 class="app-nav-main-control"
@@ -210,6 +210,10 @@
                   >
                     Manage
                   </a>
+                  <a class="app-nav-dropdown-item app-nav-dropdown-item-indented"
+                     href="{{ url_for('catalogue.index') }}" role="menuitem">
+                    Card Catalogue
+                  </a>
                 </div>
 
                 <div class="app-nav-dropdown-group">
@@ -229,6 +233,13 @@
                     role="menuitem" data-help-id="menu_manage_decks"
                   >
                     Manage
+                  </a>
+
+                  <a
+                    class="app-nav-dropdown-item app-nav-dropdown-item-indented {% if request.endpoint == 'commander.index' %}app-nav-dropdown-item-active{% endif %}"
+                    href="{{ url_for('commander.index') }}" role="menuitem"
+                  >
+                    Commander Decks
                   </a>
 
                   <a
@@ -655,7 +666,7 @@
 
     {% block page_scripts_before_app %}{% endblock %}
 
-    <script src="{{ url_for('static', filename='js/app.js', v='pack-edit-1') }}"></script>
+    <script src="{{ url_for('static', filename='js/app.js', v='card-menu-2') }}"></script>
 
     {% block page_scripts_after_app %}{% endblock %}
 

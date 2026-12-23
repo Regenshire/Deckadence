@@ -14,7 +14,7 @@
 >
 <link
     rel="stylesheet"
-    href="{{ url_for('static', filename='css/config.css', v='plugin-updates-1') }}"
+    href="{{ url_for('static', filename='css/config.css', v='scoring-key-1') }}"
 >
 
 {% endblock %}
@@ -585,6 +585,26 @@
 
     </form>
     {% include "_card_database_settings.html" %}
+    <div id="section_commander_scoring" class="page-panel collapsible-panel" data-section="commander_scoring">
+        <button type="button" class="collapsible-header">
+            <span>Card Scoring</span>
+            <span class="collapsible-chevron">▾</span>
+        </button>
+        <div class="collapsible-body">
+            <p class="hint">Deckadence scores Commander decks locally by default. Enable an online scorer to make it available in Commander Decks and Deck Builder.</p>
+            <div class="settings-grid">
+                {% for provider, name in [('arcmind', 'ArcMind'), ('edh', 'EDHPowerLevel')] %}
+                {% set key = 'commander_' ~ provider ~ '_enabled' %}
+                <label class="toggle-row settings-field">
+                    <span>Enable {{ name }}</span>
+                    <input type="checkbox" name="{{ key }}" form="configForm" {% if config.get(key) == '1' %}checked{% endif %}>
+                </label>
+                {% endfor %}
+            </div>
+            <p class="hint">Selecting an online scorer sends card names and quantities to that service. ArcMind stores reports. EDHPowerLevel includes the decklist in its report URL.</p>
+            {% include "_commander_scoring_key.html" %}
+        </div>
+    </div>
 
         <div id="section_exports" class="page-panel collapsible-panel {% if section_defaults.get('exports') == '1' %}is-open{% endif %}" data-section="exports">
             <button type="button" class="collapsible-header">
@@ -1090,6 +1110,19 @@
 
                 <div class="config-section-divider"></div>
 
+                {% if request.host.split(':')[0] in ['localhost', '127.0.0.1'] %}
+                <h3 class="cleanup-subsection-title">Scanner photos</h3>
+                <p>Closing Scan cards clears temporary photos automatically. You can also end active scans and clear photos here. Saved catalogue cards and original files on your phone are kept.</p>
+                <div class="cleanup-action-row">
+                    <button type="button" id="clearScannerPhotos" data-url="{{ url_for('catalogue_scanner.cleanup') }}"
+                            class="action-button cleanup-danger-button cleanup-action-button">
+                        Clear Scanner Photos
+                    </button>
+                    <span id="scannerCleanupStatus" role="status"></span>
+                </div>
+                <div class="config-section-divider"></div>
+                {% endif %}
+
                 <div class="cleanup-action-row">
                     <form
                         method="post"
@@ -1284,6 +1317,41 @@
             }
         );
     }
+
+    const clearPhotos = document.getElementById("clearScannerPhotos");
+    clearPhotos?.addEventListener("click", async () => {
+        const status = document.getElementById("scannerCleanupStatus");
+        status.textContent = "";
+        const confirmed = await confirmUiAction({
+            title: "Clear scanner photos?",
+            message: "This ends active scans and disconnects paired phones. Unsent photos and photos waiting for identification will be lost. Pending card details stay in their catalogue tabs.",
+            confirmText: "Clear Photos",
+            cancelText: "Cancel",
+            danger: true
+        });
+        if (!confirmed) return;
+        clearPhotos.disabled = true;
+        status.textContent = "Clearing scanner photos…";
+        try {
+            const response = await fetch(clearPhotos.dataset.url, {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({confirm: "clear-scanner-photos"}),
+                signal: AbortSignal.timeout(12000)
+            });
+            if (!response.ok || !Number.isInteger((await response.json()).version)) throw Error();
+            if (window.BroadcastChannel) {
+                const channel = new BroadcastChannel("deckadence.scanner.cleanup");
+                channel.postMessage("clear");
+                channel.close();
+            }
+            status.textContent = "Server photos cleared. Connected scanners clear their photos when they check in.";
+        } catch {
+            status.textContent = "Could not confirm cleanup. Check that Deckadence is running on this computer and try again.";
+        } finally {
+            clearPhotos.disabled = false;
+        }
+    });
 
     if (clearAllHistoryForm) {
         clearAllHistoryForm.addEventListener("submit", async function (event) {
@@ -2383,7 +2451,8 @@
 {% endblock %}
 
 {% block page_scripts_before_app %}
-<script src="{{ url_for('static', filename='js/config.js', v='pack-skip-8') }}"></script>
+<script src="{{ url_for('static', filename='js/config.js', v='scoring-key-1') }}"></script>
+<script src="{{ url_for('static', filename='commander/scoring.js', v='key-settings-1') }}"></script>
 {% endblock %}
 
 {% block page_scripts_after_app %}

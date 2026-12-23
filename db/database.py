@@ -272,6 +272,7 @@ def ensure_isolation_storage_schema(connection):
         ("set", "custom_draft_sets", "set_code"),
         ("pack", "tracked_chaos_packs", "tracked_pack_id"),
         ("print_package", "print_packages", "package_id"),
+        ("catalogue", "catalogue_entries", "entry_id"),
     ):
         columns = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
         if "alternate_image_scope_id" not in columns:
@@ -367,6 +368,7 @@ class IsolationStorage:
             ("custom_draft_sets", "alternate_image_scope_id"),
             ("tracked_chaos_packs", "alternate_image_scope_id"),
             ("print_packages", "alternate_image_scope_id"),
+            ("catalogue_entries", "alternate_image_scope_id"),
             ("draft_test_pack_cards", "image_scope_id"),
         ):
             columns = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
@@ -574,6 +576,11 @@ class AlternateImageRepository:
     @staticmethod
     def owner_key(owner_kind, owner_id):
         """Return trusted table/key identifiers and a normalized owner ID."""
+        if owner_kind == "catalogue":
+            key = str(owner_id)
+            if len(key) != 32 or any(c not in "0123456789abcdef" for c in key):
+                raise ValueError("Invalid catalogue entry.")
+            return "catalogue_entries", "entry_id", key
         if owner_kind in {"deck", "pack", "print_package"}:
             clean_owner_id = str(owner_id).strip()
             if not clean_owner_id.isdecimal() or int(clean_owner_id) <= 0:
@@ -601,7 +608,7 @@ class AlternateImageRepository:
         )
         owner = connection.execute(
             f"SELECT alternate_image_scope_id FROM {table_name} "
-            f"WHERE {key_name} = ?",
+            f"WHERE {key_name} = ?" + (" AND removed=0" if owner_kind == "catalogue" else ""),
             (clean_owner_id,),
         ).fetchone()
 
@@ -1447,6 +1454,8 @@ def initialize_database():
 
     from db.custom_cards import initialize_custom_cards
     initialize_custom_cards(cursor)
+    from db.gameplay import initialize_schema as initialize_gameplay_schema
+    initialize_gameplay_schema(cursor)
 
     cursor.execute(
         """
@@ -4073,6 +4082,36 @@ def prepare_card_search_release_dates(conn):
         '')"""
 
 
+def catalogue_printing_condition(status):
+    """A printing qualifies if any matching entry has an available copy.
+
+    Keep this a membership test, not a join. Multiple binders or finishes
+    must not duplicate results or inflate pagination and printing counts.
+    """
+    statuses = {
+        "available": "0,1",
+        "owned": "0",
+        "proxy": "1",
+        "wish": "2",
+        "all": "0,1,2",
+    }
+    codes = statuses.get(status)
+    if codes is None:
+        return "0"
+    return f"""cc.card_uuid IN (
+        SELECT e.card_uuid
+        FROM catalogue_entries e
+        WHERE e.removed = 0 AND e.status IN ({codes})
+          AND e.binder NOT IN (
+              SELECT b.key FROM catalogue_state cs, json_each(cs.binders) b
+              WHERE cs.singleton = 1 AND json_extract(b.value, '$.includeInUpgrades') = 0
+          )
+          AND e.quantity > COALESCE((
+              SELECT SUM(a.quantity) FROM catalogue_assignments a WHERE a.entry_id = e.entry_id
+          ), 0)
+    )"""
+
+
 def search_chaos_cards_for_custom_draft_set(
     set_code,
     search_text="",
@@ -4098,6 +4137,7 @@ def search_chaos_cards_for_custom_draft_set(
     full_art_filter="",
     textless_filter="",
     multiple_printings_filter="",
+    catalogue_status="",
 ):
     clean_set_code = normalize_custom_draft_set_code(set_code)
     clean_search_text = str(search_text or "").strip().lower()
@@ -4247,6 +4287,7 @@ def search_chaos_cards_for_custom_draft_set(
         clean_full_art_filter,
         clean_textless_filter,
         clean_multiple_printings_filter,
+        catalogue_status,
     ])
 
     if not has_any_filter:
@@ -4258,6 +4299,8 @@ def search_chaos_cards_for_custom_draft_set(
 
     where_clauses = []
     params = [clean_set_code]
+    if catalogue_status:
+        where_clauses.append(catalogue_printing_condition(catalogue_status))
 
     if clean_frame_effects:
         placeholders = ",".join("?" for _ in clean_frame_effects)
@@ -4794,7 +4837,7 @@ def search_chaos_cards_for_custom_draft_set(
     conn.close()
     return rows, total_count
 
-def resolve_most_recent_chaos_card_printing_for_import_item(import_item):
+def resolve_most_recent_chaos_card_printing_for_import_item(import_item, *, catalogue_status=""):
     card_name = str(import_item.get("card_name") or "").strip()
     requested_set_code = str(import_item.get("set_code") or "").strip().upper()
     requested_collector_number = str(import_item.get("collector_number") or "").strip()
@@ -4802,12 +4845,13 @@ def resolve_most_recent_chaos_card_printing_for_import_item(import_item):
     if not card_name:
         return None
 
+    catalogue_clause = ("AND " + catalogue_printing_condition(catalogue_status)) if catalogue_status else ""
     conn = get_db_connection()
     cursor = conn.cursor()
 
     if requested_set_code and requested_collector_number:
         cursor.execute(
-            """
+            f"""
             SELECT
                 cc.card_uuid,
                 cc.card_name,
@@ -4819,6 +4863,7 @@ def resolve_most_recent_chaos_card_printing_for_import_item(import_item):
                 ON s.set_code = cc.set_code
             WHERE UPPER(COALESCE(cc.set_code, '')) = ?
               AND LOWER(COALESCE(cc.collector_number, '')) = LOWER(?)
+            {catalogue_clause}
             ORDER BY
                 CASE WHEN LOWER(COALESCE(cc.card_name, '')) = LOWER(?) THEN 0 ELSE 1 END,
                 CAST(SUBSTR(COALESCE(s.release_date, ''), 1, 4) AS INTEGER) DESC,
@@ -4841,7 +4886,7 @@ def resolve_most_recent_chaos_card_printing_for_import_item(import_item):
 
     if requested_set_code:
         cursor.execute(
-            """
+            f"""
             SELECT
                 cc.card_uuid,
                 cc.card_name,
@@ -4853,6 +4898,7 @@ def resolve_most_recent_chaos_card_printing_for_import_item(import_item):
                 ON s.set_code = cc.set_code
             WHERE LOWER(COALESCE(cc.card_name, '')) = LOWER(?)
               AND UPPER(COALESCE(cc.set_code, '')) = ?
+            {catalogue_clause}
             ORDER BY
                 CAST(SUBSTR(COALESCE(s.release_date, ''), 1, 4) AS INTEGER) DESC,
                 COALESCE(s.release_date, '') DESC,
@@ -4871,7 +4917,7 @@ def resolve_most_recent_chaos_card_printing_for_import_item(import_item):
         return row
 
     cursor.execute(
-        """
+        f"""
         SELECT
             cc.card_uuid,
             cc.card_name,
@@ -4882,6 +4928,7 @@ def resolve_most_recent_chaos_card_printing_for_import_item(import_item):
         LEFT JOIN sets s
             ON s.set_code = cc.set_code
         WHERE LOWER(COALESCE(cc.card_name, '')) = LOWER(?)
+        {catalogue_clause}
         ORDER BY
             CAST(SUBSTR(COALESCE(s.release_date, ''), 1, 4) AS INTEGER) DESC,
             COALESCE(s.release_date, '') DESC,
@@ -4897,7 +4944,7 @@ def resolve_most_recent_chaos_card_printing_for_import_item(import_item):
     conn.close()
     return row
 
-def search_chaos_cards_for_custom_draft_import_list(set_code, import_items, limit=9999):
+def search_chaos_cards_for_custom_draft_import_list(set_code, import_items, limit=9999, *, catalogue_status=""):
     clean_set_code = normalize_custom_draft_set_code(set_code)
 
     try:
@@ -5024,6 +5071,8 @@ def search_chaos_cards_for_custom_draft_import_list(set_code, import_items, limi
             """
             params.append(card_name)
 
+        if catalogue_status:
+            where_sql += " AND " + catalogue_printing_condition(catalogue_status)
         cursor.execute(
             f"""
             {base_select_sql}
@@ -5055,7 +5104,7 @@ def search_chaos_cards_for_custom_draft_import_list(set_code, import_items, limi
     return result_rows
 
 # *** CUSTOM SET EDITING - Add and Update Cards ***
-def bulk_add_most_recent_cards_to_custom_draft_set(set_code, import_items):
+def bulk_add_most_recent_cards_to_custom_draft_set(set_code, import_items, *, catalogue_status=""):
     clean_set_code = normalize_custom_draft_set_code(set_code)
 
     if not clean_set_code:
@@ -5094,7 +5143,7 @@ def bulk_add_most_recent_cards_to_custom_draft_set(set_code, import_items):
     unresolved_cards = []
 
     for item in cleaned_items:
-        resolved_row = resolve_most_recent_chaos_card_printing_for_import_item(item)
+        resolved_row = resolve_most_recent_chaos_card_printing_for_import_item(item, catalogue_status=catalogue_status)
 
         if not resolved_row:
             unresolved_cards.append(item["card_name"])
@@ -5140,12 +5189,8 @@ def bulk_add_most_recent_cards_to_custom_draft_set(set_code, import_items):
         "unresolved": unresolved_cards,
     }
 
-def bulk_add_cards_to_custom_draft_set(set_code, search_rows, preserve_finish=False):
-    clean_set_code = normalize_custom_draft_set_code(set_code)
-
-    if not clean_set_code:
-        raise ValueError("Custom set code is required.")
-
+def most_recent_printings_by_name(search_rows):
+    """Pick the same edition for Add All Results across card library consumers."""
     def collector_number_sort_value(value):
         collector_text = str(value or "").strip()
         leading_digits = []
@@ -5231,6 +5276,16 @@ def bulk_add_cards_to_custom_draft_set(set_code, search_rows, preserve_finish=Fa
 
         if current is None or candidate_is_more_recent(row, current):
             most_recent_by_card_name[card_name_key] = row
+    return most_recent_by_card_name, unresolved_count
+
+
+def bulk_add_cards_to_custom_draft_set(set_code, search_rows, preserve_finish=False):
+    clean_set_code = normalize_custom_draft_set_code(set_code)
+
+    if not clean_set_code:
+        raise ValueError("Custom set code is required.")
+
+    most_recent_by_card_name, unresolved_count = most_recent_printings_by_name(search_rows)
 
     if not most_recent_by_card_name:
         return {

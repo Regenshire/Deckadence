@@ -1,0 +1,47 @@
+<div id="catalogueScanner" data-url="{{ url_for('catalogue.index') }}/scanner">
+<template shadowrootmode="open">
+{% for sheet in ['vendor/fontawesome/css/all.min.css','commander/studio.css','css/card_collection.css','scanner/scanner.css'] %}
+<link rel="stylesheet" href="{{ url_for('static',filename=sheet,v='scan-6') }}">
+{% endfor %}
+<dialog id="popup" data-mode="scan" aria-labelledby="modalTitle">
+  <header class="modalhead">
+    <h2 id="modalTitle" tabindex="-1" autofocus>
+      <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
+        <path d="M3 8V5q0-2 2-2h3m8 0h3q2 0 2 2v3m0 8v3q0 2-2 2h-3m-8 0H5q-2 0-2-2v-3"/>
+        <rect x="8" y="6.5" width="8" height="11" rx="1.4"/><path d="M5 12h14"/>
+      </svg>Scan cards
+    </h2>
+    <button type="button" class="plain" id="usePhone" data-act="phone" aria-label="Connect a phone camera" title="Connect a phone camera"><i class="fa-solid fa-mobile-screen-button"></i><span>Phone</span></button>
+    <button id="destination" data-act="settings" class="plain" title="Destination for new scans"></button>
+    <div class="tools">
+      <button class="plain" data-act="settings" aria-label="Scan settings" title="Scan settings"><i class="fa-solid fa-sliders"></i><span>Settings</span></button>
+      <button id="size" class="plain tiny" data-act="size" title="Maximize" aria-label="Maximize"><i class="fa-solid fa-expand"></i></button>
+      <button class="plain tiny" data-act="close" title="Close scanner and clear photos. Pending card details stay in this tab." aria-label="Close scanner"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+  </header>
+  <div class="scan-body">
+    {% include "_scanner_camera.html" %}
+    <aside id="batch" aria-label="Scanned cards">
+      <section id="scanStatus" aria-live="polite" aria-atomic="true"></section>
+      <section id="last" aria-label="Last capture"></section>
+      <section id="history">
+        <div class="history-title">
+          <h3>Recent scans</h3>
+          <button data-act="all" class="plain text">View all <i class="fa-solid fa-arrow-right"></i></button>
+        </div>
+        <div class="entries" id="recent"></div>
+      </section>
+    </aside>
+  </div>
+  <footer class="modalfoot">
+    <div id="counts" aria-live="polite"></div>
+    <button id="review" data-act="review"></button>
+    <button id="finish" class="primary" data-act="finish">Finish batch <i class="fa-solid fa-arrow-right"></i></button>
+  </footer>
+  <div id="toast" role="status" hidden></div>
+</dialog>
+<dialog id="sheet" aria-labelledby="sheetTitle"></dialog>
+<dialog id="picker" aria-label="Change card"></dialog>
+<dialog id="zoom" aria-label="Captured card"></dialog>
+</template>
+</div>

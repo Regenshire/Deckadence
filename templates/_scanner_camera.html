@@ -1,0 +1,46 @@
+    <section id="camera" aria-label="Camera preview">
+      <div id="stage">
+        <div id="view">
+          <video id="video" autoplay muted playsinline></video>
+          <div id="guide" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+          <div id="focusTarget" hidden aria-hidden="true"></div>
+          <div class="overlay">
+            <button data-act="source" id="source" class="glass" title="Choose input"></button>
+            <div class="adjust">
+              <button data-act="lens" class="glass" id="quality" title="Camera resolution and focus" aria-label="Camera resolution and focus" hidden></button>
+              <button data-act="align" class="glass" id="align" title="Adjust scan area" aria-label="Adjust scan area" hidden><i class="fa-solid fa-crop-simple"></i></button>
+              <button data-act="rotate" class="glass" id="rotate" title="Rotate camera" aria-label="Rotate camera" hidden><i class="fa-solid fa-rotate-right"></i></button>
+            </div>
+          </div>
+          <div id="magnification" aria-label="Camera zoom">
+            <button class="plain" data-act="closer" aria-label="Zoom in" title="Zoom in"><i class="fa-solid fa-plus"></i></button>
+            <button class="plain" id="magnificationValue" data-act="one" aria-label="Reset zoom" title="Reset to 1×">1×</button>
+            <button class="plain" data-act="wider" aria-label="Zoom out" title="Zoom out" disabled><i class="fa-solid fa-minus"></i></button>
+          </div>
+          <div id="calibration" hidden>
+            <label>Frame size <input type="range" id="scale" min="28" max="78" value="64"></label>
+            <button data-act="center" class="plain">Center</button>
+            <button data-act="aligned" class="primary">Done</button>
+          </div>
+          <div id="cue" role="status"></div>
+        </div>
+        <div id="lens" hidden>
+          <div class="lens-head"><strong>Camera</strong><button class="plain tiny" data-act="lens" aria-label="Close camera controls"><i class="fa-solid fa-xmark"></i></button></div>
+          <label class="field">Resolution<select id="liveResolution"></select></label>
+          <p id="actualResolution"></p>
+          <label id="focusRow" class="field" hidden>Focus<select id="focusMode"></select></label>
+          <details id="focusDetail">
+            <summary>Focus preview</summary>
+            <canvas id="focusPatch" width="225" height="88" aria-label="Live detail from the focus rectangle"></canvas>
+            <p>Tap the video to inspect a detail.</p>
+          </details>
+          <label id="distanceRow" hidden>Manual focus <output id="focusValue"></output><input id="focusDistance" type="range" aria-label="Manual focus"></label>
+          <p id="focusInfo" role="status"></p>
+        </div>
+      </div>
+      <div class="camera-bar">
+        <button data-act="pause" id="pause" role="switch" aria-label="Auto scan" aria-checked="true">Auto scan</button>
+        <button data-act="undo" id="undoLast" title="Undo the last capture (Ctrl+Z)"><i class="fa-solid fa-rotate-left"></i> Undo last</button>
+        <button data-act="next" id="next" class="primary">Scan card</button>
+      </div>
+    </section>

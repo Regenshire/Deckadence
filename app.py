@@ -221,6 +221,7 @@ from db.pricing import (
     import_all_prices_today_into_database,
 )
 from db.card_finishes import backfill_finish_metadata, card_promo_types
+from db import analysis_catalog, gameplay
 
 from image_export_templates import (
     get_card_export_template_options,
@@ -1175,7 +1176,7 @@ def get_request_no_waste_settings():
 
 
 # *** PRINT OPTIONS - Apply the Selected Print Settings ***
-def set_request_print_export_overrides_from_form(form_data, default_label_text=""):
+def set_request_print_export_overrides_from_form(form_data, default_label_text="", *, card_layout_only=False):
     clean_default_label_text = None if default_label_text is None else str(default_label_text or "").strip()
 
     begin_print_export_progress(form_data)
@@ -1452,6 +1453,12 @@ def set_request_print_export_overrides_from_form(form_data, default_label_text="
     if g.print_export_labels_enabled_override and label_location == "custom_card_back":
         persisted_values["chaos_print_export_label_card_back"] = g.print_export_card_back_override
 
+    if card_layout_only:
+        # A generated face does not offer pack labels, fillers or image export settings.
+        persisted_values = {k: v for k, v in persisted_values.items() if k in {
+            "chaos_print_template", "chaos_pdf_render_resolution", "chaos_silhouette_registration_marks",
+            "chaos_pdf_cutting_guides", "cutter_profile_selections",
+        }}
     update_config_values(persisted_values)
 
     if hasattr(g, "_config_cache"):
@@ -1495,6 +1502,8 @@ def get_request_print_scope():
     if (
         endpoint == "play_draft"
         or endpoint.startswith("deckbuilder_")
+        or endpoint.startswith("commander.")
+        or endpoint.startswith("catalogue.")
         or endpoint.startswith("chaos_")
         or endpoint.startswith("simulator_")
         or endpoint.startswith("campaign_chaos_")
@@ -2965,6 +2974,8 @@ def update_config_from_form(form_data):
         "debug_log",
         "display_pack_prices",
         "check_new_releases",
+        "commander_arcmind_enabled",
+        "commander_edh_enabled",
     }
 
     momir_print_checkbox_keys = {
@@ -15316,6 +15327,8 @@ def build_chaos_pack_pdf(
     pack_label_image_path_override=None,
     card_tracking_codes=None,
     allow_empty_spot_foil=False,
+    prepared_card_paths=None,
+    prepared_bleed_mm=0,
 ):
     if card_tracking_codes is not None and len(card_tracking_codes) != len(cards or []):
         raise ValueError("Each card must have a matching pack code.")
@@ -15631,7 +15644,22 @@ def build_chaos_pack_pdf(
             except Exception as exc:
                 write_debug_log(f"CHAOS TITLE CARD ERROR | pack={pack_display_name} | error={str(exc)}")
 
-        no_waste_surprise_cards = (
+        # Generated report faces already contain their complete artwork. They still
+        # need the normal physical bleed, cutter registration and duplex layout.
+        for path in prepared_card_paths or ():
+            rendered_image_entries.append({
+                "temp_path": path, "page_kind": "front", "card_uuid": "",
+                "card_row": None, "is_dual_faced": 0, "is_persistent_cache_file": True,
+                "is_template_rendered": True,
+                "uses_real_source_bleed": bool(prepared_bleed_mm),
+                "source_bleed_mm": prepared_bleed_mm,
+            })
+            if print_card_backs:
+                card_back_rendered_entries.append(build_chaos_pdf_card_back_rendered_entry(
+                    None, card_uuid="", default_card_back_key=effective_default_card_back_key,
+                ))
+
+        no_waste_surprise_cards = [] if prepared_card_paths else (
             build_no_waste_surprise_cards(
                 cards_to_render,
                 set_code,
@@ -15648,18 +15676,11 @@ def build_chaos_pack_pdf(
                 no_waste_surprise_cards
             )
 
-        total_card_count = len(
-            cards_to_render
-        )
-
-        update_print_export_progress(
-            "generate",
-            "Generating PDF",
-            (
-                f"Preparing source images for "
-                f"{total_card_count} card(s)..."
-            ),
-        )
+        total_card_count = len(cards_to_render)
+        if total_card_count:
+            update_print_export_progress(
+                "generate", "Generating PDF", f"Preparing source images for {total_card_count} card(s)..."
+            )
 
         # Prefetch all remote card images concurrently before rendering.
         prefetch_chaos_pdf_remote_images(
@@ -18360,6 +18381,25 @@ def iter_scryfall_default_card_objects(file_path):
                 ) from exc
 
 
+def refresh_gameplay_catalog(*, startup=False):
+    """An optional local index must not block startup or paper-printing refresh."""
+    if startup and not (os.path.isfile(ATOMIC_CARDS_PATH) and os.path.isfile(SCRYFALL_DEFAULT_CARDS_PATH)):
+        return
+    try:
+        summary = gameplay.refresh(ATOMIC_CARDS_PATH, SCRYFALL_DEFAULT_CARDS_PATH,
+                                   iter_scryfall_default_card_objects)
+        if not startup:
+            append_refresh_detail_line(
+                f"Gameplay data: {summary['cards']:,} cards, {summary['faces']:,} faces, "
+                f"{summary['game_changers']:,} Game Changers."
+            )
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, sqlite3.Error) as exc:
+        message = f"Gameplay data unchanged: {exc}"
+        app.logger.warning(message)
+        if not startup:
+            append_refresh_detail_line(message)
+
+
 def import_scryfall_default_cards_into_database():
     if not os.path.exists(SCRYFALL_DEFAULT_CARDS_PATH):
         raise FileNotFoundError(
@@ -18674,6 +18714,8 @@ def import_scryfall_default_cards_into_database():
         inserted_count,
     )
 
+    refresh_gameplay_catalog()
+    analysis_catalog.start_refresh(f"Deckadence/{APP_VERSION}", max_age=86400)
     return inserted_count
 
 
@@ -22383,6 +22425,9 @@ def get_print_tuning_selection():
         pack = get_chaos_session_state("pending_manage_pack_preview", default_value=None)
         validate_preview_isolation(pack)
         cards = (pack or {}).get("cards", [])
+    elif endpoint == "catalogue.print_cards":
+        from ui.catalogue import selected_cards
+        cards = selected_cards()
     elif endpoint == "print_package_print":
         from db.print_packages import get_package
         cards = get_package(values["package_id"])["cards"]
@@ -22902,6 +22947,7 @@ def config():
             "supplemental_types",
             "other_filters",
             "momir_print_settings",
+            "commander_scoring",
             "exports",
             "backup",
             "image_maintenance",
@@ -30753,6 +30799,7 @@ def deckbuilder_cards_search(deck_id):
         include_tags=get_tracking_tag_query_values("include_tag"),
         exclude_tags=get_tracking_tag_query_values("exclude_tag"),
         exclude_deck_id=deck_id,
+        catalogue_status=request.args.get("catalogue_status", ""),
         frame_effects_filter=request.args.getlist("frame_effects"),
         full_art_filter=request.args.get("full_art") or "",
         textless_filter=request.args.get("textless") or "",
@@ -30847,6 +30894,10 @@ def deckbuilder_cards_import_list(deck_id):
             "results": [],
         }), 404
 
+    return card_library_import_list_response()
+
+
+def card_library_import_list_response():
     combined_import_text = read_import_text_from_request()
 
     if not combined_import_text:
@@ -30867,6 +30918,7 @@ def deckbuilder_cards_import_list(deck_id):
         "__DECKBUILDER__",
         parsed_items,
         limit=9999,
+        catalogue_status=request.form.get("catalogue_status", ""),
     )
 
     results = [
@@ -30940,7 +30992,8 @@ def deckbuilder_cards_import_list_add_most_recent(deck_id):
     unresolved_items = []
 
     for item in parsed_items:
-        resolved_row = resolve_most_recent_chaos_card_printing_for_import_item(item)
+        resolved_row = resolve_most_recent_chaos_card_printing_for_import_item(
+            item, catalogue_status=request.form.get("catalogue_status", ""))
 
         if not resolved_row:
             unresolved_items.append(item.get("card_name") or "")
@@ -39540,7 +39593,7 @@ def serialize_custom_draft_card_search_result(row):
     }
 
 def card_printings_search_response(set_code, card_uuid):
-    """Load one selected card's printings without the discovery filters."""
+    """Expand a card across sets, keeping the catalogue restriction if enabled."""
     card = get_chaos_card_by_uuid(str(card_uuid or "").strip())
     if not card or not str(card["card_name"] or "").strip():
         return jsonify({"ok": False, "message": "Card was not found.", "results": []}), 404
@@ -39551,6 +39604,7 @@ def card_printings_search_response(set_code, card_uuid):
         return jsonify({"ok": False, "message": "Invalid printing page.", "results": []}), 400
     rows, total_count = search_chaos_cards_for_custom_draft_set(
         set_code, exact_card_name=card["card_name"], sort_option="date_newest",
+        catalogue_status=request.args.get("catalogue_status", ""),
         page=page, page_size=page_size,
     )
     return jsonify({
@@ -39640,6 +39694,7 @@ def custom_draft_set_cards_import_list(set_code):
         clean_set_code,
         parsed_items,
         limit=9999,
+        catalogue_status=request.form.get("catalogue_status", ""),
     )
 
     results = [
@@ -39721,6 +39776,7 @@ def custom_draft_set_cards_import_list_add_most_recent(set_code):
         result = bulk_add_most_recent_cards_to_custom_draft_set(
             clean_set_code,
             parsed_items,
+            catalogue_status=request.form.get("catalogue_status", ""),
         )
 
         result["message"] = (
@@ -39759,6 +39815,33 @@ def card_library_search():
     return card_library_search_response("__CARD_IMAGE_PICKER__")
 
 
+def card_library_search_page(clean_set_code, search_text, page, page_size):
+    return search_chaos_cards_for_custom_draft_set(
+        clean_set_code,
+        search_text,
+        rarity_filter=request.args.getlist("rarity") or request.args.get("rarity") or "",
+        color_identity_filter=request.args.getlist("color_identity") or request.args.get("color_identity") or "",
+        mana_operator=request.args.get("mana_operator") or "",
+        mana_value=request.args.get("mana_value") or "",
+        type_filter=request.args.get("type") or "",
+        set_code_filter=request.args.get("set_code") or "",
+        year_start=request.args.get("year_start") or "",
+        year_end=request.args.get("year_end") or "",
+        sort_option=request.args.get("sort") or "name_asc",
+        digital_filter=request.args.get("digital") or "",
+        exclude_added_filter=request.args.get("exclude_added") or "",
+        include_tags=get_tracking_tag_query_values("include_tag"),
+        exclude_tags=get_tracking_tag_query_values("exclude_tag"),
+        frame_effects_filter=request.args.getlist("frame_effects"),
+        full_art_filter=request.args.get("full_art") or "",
+        textless_filter=request.args.get("textless") or "",
+        multiple_printings_filter=request.args.get("multiple_printings") or "",
+        catalogue_status=request.args.get("catalogue_status", ""),
+        page=page,
+        page_size=page_size,
+    )
+
+
 def card_library_search_response(clean_set_code):
     """Shared discovery filters for collection editing and image selection."""
     search_text = (request.args.get("q") or "").strip()
@@ -39781,29 +39864,7 @@ def card_library_search_response(clean_set_code):
     if request.args.get("printing_card_uuid"):
         return card_printings_search_response(clean_set_code, request.args["printing_card_uuid"])
 
-    rows, total_count = search_chaos_cards_for_custom_draft_set(
-        clean_set_code,
-        search_text,
-        rarity_filter=request.args.getlist("rarity") or request.args.get("rarity") or "",
-        color_identity_filter=request.args.getlist("color_identity") or request.args.get("color_identity") or "",
-        mana_operator=request.args.get("mana_operator") or "",
-        mana_value=request.args.get("mana_value") or "",
-        type_filter=request.args.get("type") or "",
-        set_code_filter=request.args.get("set_code") or "",
-        year_start=request.args.get("year_start") or "",
-        year_end=request.args.get("year_end") or "",
-        sort_option=request.args.get("sort") or "name_asc",
-        digital_filter=request.args.get("digital") or "",
-        exclude_added_filter=request.args.get("exclude_added") or "",
-        include_tags=get_tracking_tag_query_values("include_tag"),
-        exclude_tags=get_tracking_tag_query_values("exclude_tag"),
-        frame_effects_filter=request.args.getlist("frame_effects"),
-        full_art_filter=request.args.get("full_art") or "",
-        textless_filter=request.args.get("textless") or "",
-        multiple_printings_filter=request.args.get("multiple_printings") or "",
-        page=page,
-        page_size=page_size,
-    )
+    rows, total_count = card_library_search_page(clean_set_code, search_text, page, page_size)
 
     import math
     total_pages = max(1, math.ceil(total_count / page_size)) if total_count else 1
@@ -39839,28 +39900,8 @@ def custom_draft_set_cards_add_all_results(set_code):
 
     try:
         while True:
-            page_rows, total_count = search_chaos_cards_for_custom_draft_set(
-                clean_set_code,
-                (request.args.get("q") or "").strip(),
-                rarity_filter=request.args.getlist("rarity") or request.args.get("rarity") or "",
-                color_identity_filter=request.args.getlist("color_identity") or request.args.get("color_identity") or "",
-                mana_operator=request.args.get("mana_operator") or "",
-                mana_value=request.args.get("mana_value") or "",
-                type_filter=request.args.get("type") or "",
-                set_code_filter=request.args.get("set_code") or "",
-                year_start=request.args.get("year_start") or "",
-                year_end=request.args.get("year_end") or "",
-                sort_option=request.args.get("sort") or "name_asc",
-                digital_filter=request.args.get("digital") or "",
-                exclude_added_filter=request.args.get("exclude_added") or "",
-                include_tags=get_tracking_tag_query_values("include_tag"),
-                exclude_tags=get_tracking_tag_query_values("exclude_tag"),
-                frame_effects_filter=request.args.getlist("frame_effects"),
-                full_art_filter=request.args.get("full_art") or "",
-                textless_filter=request.args.get("textless") or "",
-                multiple_printings_filter=request.args.get("multiple_printings") or "",
-                page=search_page,
-                page_size=search_page_size,
+            page_rows, total_count = card_library_search_page(
+                clean_set_code, (request.args.get("q") or "").strip(), search_page, search_page_size
             )
 
             collected_rows.extend(page_rows)
@@ -40159,8 +40200,19 @@ def sets():
     )
 
 # *** APP STARTUP - Start the Server and Open the Browser ***
+from ui.catalogue import register_catalogue_routes
+from db.catalogue import ensure_schema as ensure_catalogue_schema
+register_catalogue_routes(app, globals())
+
 from ui.print_packages import register_print_package_routes
 register_print_package_routes(app, globals())
+
+from commander.routes import register_commander_routes
+from commander.guidance import start_monitor as start_commander_guidance_monitor
+from commander.library import ensure_schema as ensure_commander_schema
+register_commander_routes(app, get_request_config, get_print_export_defaults_from_config,
+                          set_request_print_export_overrides_from_form, build_chaos_pack_pdf,
+                          build_inline_pdf_response, begin_print_export_progress, update_print_export_progress)
 
 from secret_lair_sync import secret_lair_sync
 
@@ -40208,6 +40260,9 @@ def close_local_models():
 
 def run_application():
     initialize_database()
+    refresh_gameplay_catalog(startup=True)
+    analysis_catalog.start_refresh(f"Deckadence/{APP_VERSION}")
+    start_commander_guidance_monitor(f"Deckadence/{APP_VERSION}")
     backfill_finish_metadata()
     backfill_card_frame_metadata()
     from db.precons import backfill_precons
@@ -40216,6 +40271,8 @@ def run_application():
     from db.pack_simulator import repair_simulator_tracking_codes
     repair_simulator_tracking_codes()
     ensure_deck_schema()
+    ensure_catalogue_schema()
+    ensure_commander_schema()
     ensure_upscaling_schema()
     ensure_help_schema()
     set_runtime_debug_log_enabled_from_config()

@@ -32,7 +32,8 @@ TABLES = (
     "tracked_chaos_pack_openings", "chaos_pack_history", "card_history",
     "draft_test_sessions", "draft_test_players", "draft_test_pack_pool", "draft_test_packs",
     "draft_test_pack_cards", "draft_test_picks", "decks", "deck_cards",
-    "deck_basic_land_printings", "deck_builder_layouts", "deck_external_sources",
+    "deck_basic_land_printings", "deck_builder_layouts", "deck_external_sources", "deck_commander_reports",
+    "deck_commander_lists", "deck_commander_list_items", "deck_commander_profiles", "deck_commander_imports",
     "app_config", "selected_sets", "chaos_session_state",
 )
 INTEGER_IDS = {
@@ -48,6 +49,7 @@ INTEGER_IDS = {
     "draft_test_pack_cards": "draft_test_pack_card_id", "draft_test_picks": "draft_test_pick_id",
     "decks": "deck_id", "deck_cards": "deck_card_id", "deck_builder_layouts": "deck_builder_layout_id",
     "deck_basic_land_printings": "deck_basic_land_printing_id", "deck_external_sources": "deck_external_source_id",
+    "deck_commander_lists": "commander_list_id",
 }
 REFERENCES = {field: table for table, field in INTEGER_IDS.items() if field not in {"alternate_source_id", "history_id"}}
 REFERENCES.update(opened_by_player_id="chaos_players", campaign_player_id="chaos_players",

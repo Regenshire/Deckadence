@@ -165,9 +165,14 @@ def check_space(root, required):
 
 
 def inventory(root, roots):
+    from release_assets import excluded_asset
+
     result = {}
     def visit(path, name):
         safe_path(name)
+        # Keep stale build output out of both the manifest and the archive.
+        if excluded_asset(name):
+            return
         if is_link(path):
             target = os.readlink(disk_path(path)).replace("\\", "/")
             safe_link(name, target)

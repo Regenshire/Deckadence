@@ -230,6 +230,40 @@
   min-width: 36px;
 }
 
+#commanderScorer {
+  color:var(--text);
+  background:var(--panel-2);
+  height:34px;
+  width:132px;
+  min-width:105px;
+  padding:0 6px;
+  border:1px solid var(--border);
+  border-radius:9px;
+  font-size:.8rem;
+  cursor:pointer;
+}
+.commander-report-link {
+  display:inline-flex;
+  align-items:center;
+  gap:7px;
+  background:var(--panel-2);
+  border:1px solid var(--border);
+  color:var(--text);
+  text-decoration:none;
+  white-space:nowrap;
+  padding:0 10px;
+  height:34px;
+  border-radius:9px;
+  font-size:.84rem;
+  font-weight:700;
+}
+.commander-report-link i { color:#edcb88 }
+.commander-report-link:hover { background:var(--button) }
+#commanderPrintLink { display:block; text-decoration:none; font-size:.84rem }
+@media (min-width:961px) and (max-width:1420px) {
+  .commander-report-link span { display:none }
+}
+
 .deckbuilder-header-icon-group {
   flex: 0 0 auto;
   display: flex;
@@ -1766,6 +1800,11 @@
   .deckbuilder-toolbar-row {
     gap: 6px;
   }
+}
+
+@media (min-width:1051px) and (max-width:1279px) {
+  .deckbuilder-toolbar-rows { grid-template-rows:auto auto }
+  .deckbuilder-toolbar-row { flex-wrap:wrap }
 }
 
 @media (max-width: 1050px) {

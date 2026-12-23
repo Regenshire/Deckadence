@@ -599,6 +599,17 @@ class ExternalDeckImporter:
                     "name_fallback",
                 )
 
+            # Text exports often give only the front name of a transforming or meld card.
+            row = conn.execute(
+                """SELECT cc.* FROM chaos_cards cc LEFT JOIN sets s ON s.set_code=cc.set_code
+                   WHERE substr(cc.card_name,1,instr(cc.card_name,' // ')-1)=? COLLATE NOCASE
+                     AND instr(cc.card_name,' // ')>0
+                   ORDER BY COALESCE(s.release_date,'') DESC, cc.set_code, cc.card_uuid LIMIT 1""",
+                (card_name,),
+            ).fetchone()
+            if row:
+                return row, "name_fallback"
+
         return (
             None,
             "",

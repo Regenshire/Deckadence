@@ -1,0 +1,165 @@
+
+.simul {--mint:#60d7c2;--sky:#78adff;--amber:#f5bd68;--slate:#7184a4}
+.simul .mint{--tone:var(--mint)}
+.simul .sky{--tone:var(--sky)}
+.simul .amber{--tone:var(--amber)}
+.simul .slate{--tone:var(--slate)}
+.sim-toolbar,.sim-tools,.sim-steps,.sim-explain,.sim-foot,.sim-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.sim-toolbar,.sim-foot{justify-content:space-between;gap:10px;margin-bottom:14px}
+.sim-toolbar button,.sim-play,.sim-foot,.sim-foot button{font-size:13px}
+.sim-toolbar .primary,.sim-steps button.sim-play{min-height:34px;padding:0 14px;border-radius:8px}
+.sim-tools .text{max-width:300px}
+.sim-pair {display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px}
+.sim-steps span,.sim-foot,.sim-caption,.sim-explain{color:#b4c0d2;font-size:13px}
+#deckAnalysis .simul button.plain:is([aria-pressed=true],:hover):not(:disabled){background:#273750;box-shadow:inset 0 0 0 1px #547cb8;border-radius:7px}
+.sim-caption{margin-top:14px;border-top:1px solid var(--border);padding-top:12px;line-height:1.5}
+.sim-caption strong{color:var(--mint)}
+.sim-hist{display:flex;flex:1;min-height:152px;gap:4px;align-items:stretch}
+#deckAnalysis .sim-hist button.plain{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:flex-end;position:relative;padding:0 0 5px;gap:0;overflow:visible}
+.sim-hist span{position:absolute;display:flex;justify-content:center;bottom:28px;height:calc((100% - 62px)*var(--v));background:var(--tone);border-radius:5px 5px 0 0;width:70%;min-height:2px}
+.sim-hist b{position:absolute;bottom:100%;padding-bottom:5px;font-size:12px;color:#dae6f9}
+.sim-hist em{font:500 13px "Segoe UI";color:#b7c8df}
+.sim-steps{gap:7px}
+.sim-steps span{font-variant-numeric:tabular-nums;min-width:72px;text-align:center}
+.sim-samples .panel-heading{flex-wrap:wrap}
+.sim-rule{font-size:13px;font-weight:500;color:var(--blue);border-left:1px solid #39485e;padding-left:10px}
+.sim-cards{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:clamp(6px,.7vw,13px);margin:5px 0 0}
+#deckAnalysis button.sim-card.plain{display:block;min-width:0;align-self:start;font-size:13px;line-height:1.27;overflow:hidden}
+.sim-card>img{display:block;width:100%;aspect-ratio:63/88;border-radius:6%/4.4%;box-shadow:0 2px 5px #0007}
+.sim-card>span:not(.da-proxy){display:block;color:#cbd7e6;margin:9px 4px 6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sim-steps button.sim-play{background:#20324f;border:1px solid #395883;color:#b1d1ff;margin-left:5px}
+.sim-explain{margin:0 0 8px;min-height:22px}
+.sim-explain b{color:#e9f1ff}
+.sim-explain span{color:var(--tone);font-weight:600}
+.sim-explain button{margin-left:auto;font-size:13px}
+.sim-foot{margin:11px 4px 0;font-size:12px}
+.sim-foot span i{margin-right:5px;color:var(--blue)}
+.sim-foot b {color:#7fe4cc}
+.sim-foot button{font-size:12px}
+.sim-turns{padding-top:10px;margin-top:10px;border-top:1px solid var(--border)}
+.sim-turns>div{display:grid;grid-template-columns:50px 1fr 1.3fr auto;align-items:baseline;gap:6px;color:#afbed2;font-size:13px;padding:4px 0}
+.sim-turns button.plain{display:inline;font-size:13px;white-space:normal;text-align:left}
+#keep-form,.sim-method{display:grid;gap:16px;line-height:1.5;font-size:14px}
+#keep-form p,.sim-method p{margin:0;color:#c4cfe1}
+.sim-method{gap:8px}
+.sim-method h3{margin:6px 0 0;color:#97beff;font-size:15px}
+#keep-form label{display:flex;align-items:center;gap:10px}
+#keep-form fieldset{margin:0;border:1px solid var(--border);display:flex;gap:16px;flex-wrap:wrap;border-radius:10px;padding:10px 14px 14px}
+#keep-form legend,#keep-form small{color:#b6c4d7}
+#keep-form .sim-bounds{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+#keep-form .sim-bounds label{display:grid;gap:5px}
+.sim-actions{justify-content:space-between}
+#keep-form #sim-error:empty{display:none}#keep-form #sim-error{color:#ffac92}
+#deckAnalysis .simul button:disabled{opacity:.62}
+#deckAnalysis .sim-loading{flex-direction:row;gap:12px;justify-content:center;padding:50px}
+@media(min-width:1700px){.wide .simul .sim-pair{grid-template-columns:1fr 1fr}
+.wide #da-panel:has(.simul){max-width:1930px}
+.wide .simul .sim-cards{gap:16px}}
+@media(max-width:1050px){.sim-pair{grid-template-columns:minmax(0,1fr)}
+.sim-cards{grid-template-columns:repeat(auto-fit,minmax(112px,1fr))}}
+@media(max-width:730px){.sim-toolbar{align-items:stretch;flex-direction:column}
+.sim-toolbar .scorers button{font-size:12px;flex:1;padding-inline:4px;white-space:normal;line-height:1.2;min-height:40px}
+.sim-tools{justify-content:space-between;gap:5px}
+.sim-tools button{font-size:12px}
+.sim-tools .text{max-width:48%}
+.sim-hist b{font-size:10px}
+.sim-hist{gap:0}
+.sim-cards{display:flex;overflow-x:auto;scroll-snap-type:x mandatory}
+.sim-card{flex:0 0 35%;scroll-snap-align:start}
+.sim-samples h2{flex-wrap:wrap}
+.sim-steps{gap:4px}
+.sim-steps button.sim-play{padding-inline:8px;font-size:12px}
+.sim-hist button b{letter-spacing:-.4px}
+.sim-lands .panel-heading{flex-wrap:wrap}
+.sim-samples .sim-explain button{margin-left:0}}
+.sim-runtime.plain{font-size:12px;color:#b3c3dc;padding:5px;white-space:nowrap;gap:6px}
+.sim-runtime b{color:#8cded3;font-weight:600}
+.sim-none{grid-column:1/-1;align-items:center;gap:14px}
+#deckAnalysis .sim-pair .metric{padding-top:13px;padding-bottom:13px}
+@media(max-width:730px){
+.sim-tools button.plain.sim-runtime{font-size:11px;gap:3px}
+.sim-tools .primary{padding-inline:7px}
+.sim-tools button.plain.text{max-width:38%;white-space:normal}
+}
+
+.simul .coral{--tone:#fa7c81}
+.sim-answer{display:flex;align-items:center;gap:14px;color:#c0ccdf;line-height:1.35}
+.sim-answer strong{font-size:32px;line-height:1.2;color:var(--sky);letter-spacing:-.6px}
+.sim-answer b,.sim-step b,.sim-period b,.sim-turn-select span b{color:var(--text)}
+.sim-step{display:flex;justify-content:space-between;align-items:center;gap:10px;color:#aebfd6;font-size:13px;margin:12px 0 6px}
+.sim-decisions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+#deckAnalysis .simul .sim-out.plain{display:grid;background:#242c39;border:1px solid var(--border);border-radius:8px;grid-template-columns:14px 1fr auto 9px;gap:8px;text-align:left;padding:8px 10px;white-space:normal;line-height:1.22;font-size:13px;min-height:42px}
+.sim-out i:first-child,.sim-out b{color:var(--tone)}
+.sim-out i:last-child{font-size:10px;color:var(--muted)}
+.sim-out b{font-size:17px}
+.sim-period,.sim-turn-select,.sim-access{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.sim-turn-select{justify-content:space-between;margin:0 2px 12px;font-size:13px;color:#adbed5}
+.sim-period{font-size:14px}
+#deckAnalysis .sim-period .scorers button{font-size:14px;padding:0 14px;min-height:26px}
+.sim-bars,.sim-costs{display:grid;gap:2px;flex:auto}
+.sim-land-labels,#deckAnalysis .sim-bars button.plain,#deckAnalysis .sim-costs button.plain{display:grid;gap:10px;grid-template-columns:88px 118px 1fr 32px;padding:5px 9px;min-height:30px;font-size:14px;text-align:left;line-height:1.25;font-variant-numeric:tabular-nums}
+.sim-land-labels span:nth-child(2),.sim-bars button span{text-align:center}
+.sim-land-labels{color:#b2c3da;font-size:12px;min-height:20px;padding:0 9px 4px}
+.sim-land-labels span:last-child{grid-column:3/-1;text-align:right}
+.sim-bars i,.sim-costs i:nth-last-child(2),.rate-track{display:block;background:#333e50;height:9px;border-radius:4px;overflow:hidden}
+.simul em:not(.sim-hist em){display:block;height:100%;background:var(--tone,var(--mint));border-radius:4px}
+.sim-bars strong,.sim-costs strong{text-align:right}
+.sim-bars button span,.sim-costs i:first-child{color:var(--tone);font-weight:700}
+#deckAnalysis .sim-costs button.plain{grid-template-columns:16px 149px 1fr 77px;min-height:36px}
+.sim-costs button span{font-size:13px}
+.simul .sim-missed{color:#ff9296}
+.sim-access{flex-wrap:nowrap;gap:8px}
+.sim-access span:first-child{margin-right:auto}
+#deckAnalysis .sim-access button.plain{font-size:13px;padding:3px 6px;gap:6px;min-width:43px}
+.sim-access img{width:17px;height:17px}
+.sim-plays{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:0 0 14px}
+#deckAnalysis .sim-plays button.plain{display:grid;grid-template-columns:auto minmax(20px,1fr) auto 10px;align-items:center;justify-content:stretch;gap:15px;padding:13px 18px;background:var(--panel);border:1px solid var(--border);border-radius:11px;font-size:13px;color:#c1cee1;line-height:1.2}
+.sim-play-rate b{color:var(--text);font-size:15px}
+.sim-play-rate strong{color:var(--mint);font-size:16px}
+.sim-play-rate i{color:var(--sky);font-size:11px}
+.sim-play-rate b i{font-size:14px;margin-right:6px}
+.simul .sim-play-rate .rate-track em{background:var(--mint)}
+.simul .sim-pair .sim-caption{min-height:36px;padding-top:9px;margin-top:9px;display:flex;align-items:center;gap:5px}
+@media(max-width:1050px){.sim-plays{grid-template-columns:minmax(0,1fr);gap:8px}
+.sim-turns>div{grid-template-columns:50px 1fr 1.3fr}
+.sim-turns>div span:last-child{grid-column:2/-1}}
+@media(max-width:730px){
+.sim-turn-select{font-size:12px;gap:5px}
+#deckAnalysis .sim-period .scorers button{padding-inline:10px}
+#deckAnalysis .simul .sim-out.plain{gap:5px;padding:7px;grid-template-columns:1fr auto;font-size:12px}
+.sim-out i{display:none}
+.sim-answer{font-size:13px;gap:10px}
+.sim-answer strong{font-size:26px}
+.sim-land-labels,#deckAnalysis .sim-bars button.plain{grid-template-columns:55px 68px 1fr 26px;font-size:12px;gap:4px;padding:4px 5px}
+.sim-land-labels{font-size:11px}
+.sim-access{flex-wrap:wrap}
+#deckAnalysis .sim-costs button.plain{grid-template-columns:13px 119px 1fr 62px;gap:4px;padding-inline:3px;font-size:11px}
+.sim-costs button span{font-size:11px}
+#deckAnalysis .sim-plays button.plain{gap:8px;padding:12px 9px;font-size:12px}
+.sim-play-rate b,.sim-play-rate strong{font-size:13px}
+.simul .sim-pair .sim-caption{display:block;line-height:1.45}
+.simul .sim-pair .sim-access{display:flex;flex-wrap:wrap}
+.sim-colors .panel-heading{flex-wrap:wrap}
+.sim-turns>div{grid-template-columns:46px 1fr}
+.sim-turns>div span{grid-column:2}
+.sim-rule{padding-left:5px}
+}
+
+.sim-reasons{display:flex;align-items:center;margin:4px 0 0 13px;border-left:2px solid #63523e;padding-left:8px;gap:10px}
+#deckAnalysis .sim-reasons button.plain{display:flex;gap:7px;padding:5px 8px;min-height:29px;font-size:13px;color:#c5d2e8;font-weight:400}
+.sim-reasons b{color:var(--amber);font-size:14px}
+@media(max-width:730px){.sim-reasons{margin-left:6px;gap:4px;flex-wrap:wrap}
+#deckAnalysis .sim-reasons button.plain{font-size:12px;min-height:25px;padding:2px 4px}}
+
+.sim-price{display:flex;gap:2px;align-items:center;flex-wrap:wrap}
+.sim-price .oracle-symbol{margin:0}
+.sim-colors .panel-heading,.sim-access,.sim-reasons,.sim-partners{flex-wrap:wrap}
+.sim-colors h2,.sim-costs button span{overflow-wrap:anywhere;white-space:normal}
+.sim-reasons:empty{display:none}
+.sim-partners{align-self:flex-start;margin-bottom:8px}
+.sim-partners button{white-space:normal}
+.sim-card>.da-proxy{width:100%;aspect-ratio:63/88}
+.sim-pair>*{min-width:0}
+.sim-tools .text{white-space:normal}
+#deckAnalysis .sim-plays button.sim-play-rate[aria-pressed=true],
+#deckAnalysis .sim-plays button.sim-play-rate:enabled:hover{background:#273750;box-shadow:inset 0 0 0 1px #547cb8}

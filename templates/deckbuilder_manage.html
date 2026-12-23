@@ -17,6 +17,9 @@ block content %}
       action="{{ new_deck_url }}"
       class="deckbuilder-manage-new-form"
     >
+      <a href="{{ url_for('commander.index') }}" class="action-button secondary-button">
+        <i class="fa-solid fa-crown"></i> Commander Decks
+      </a>
       <button type="submit" class="action-button deckbuilder-manage-new-button">
         <i class="fa-solid fa-plus"></i>
         New Deck

@@ -2,16 +2,35 @@
 __pycache__/
 *.pyc
 *.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
 
 # Virtual env
 venv/
-.env/
 .venv/
+
+# Local environment files and private keys
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+camera.cer
+Deckadence-camera.cer
 
 # Database
 *.db
-cards.db
-cards.db.image-operations.sqlite3
+*.db-*
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.sqlite3-*
 
 # App data (VERY IMPORTANT)
 data/downloads/
@@ -37,6 +56,18 @@ static/img/concepts/
 static/img/themes/concepts/
 output/
 
+# Local scratch files and test output
+/tmp/
+/temp/
+*.tmp
+*.bak
+*.swp
+*~
+/playwright-report/
+/test-results/
+/result.json
+/settings.json
+
 # OS
 .DS_Store
 Thumbs.db
@@ -44,9 +75,13 @@ Thumbs.db
 # Logs
 *.log
 
-
 # Dev Stuff
 .vscode/
+/commander/AGENTS.md
+/docs/card-scanner-plan.md
+/docs/scanner-mockup/
+scanner-*.npz
+deckadence-*.npz
 .dev_prompts/*
 !.dev_prompts/Start_Deckadence.bat
 !.dev_prompts/build_Deckadence_release.ps1
@@ -67,8 +102,7 @@ plugin_src/**/models/*.safetensors
 .deckadence-update/
 dist/
 build/
-build/Deckadence/
-build/Deckadence/
 
 # Silhouette files
 /static/sil/Examples/
+/static/sil/Backup/

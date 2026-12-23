@@ -117,7 +117,6 @@
   const batchUpscaleButton = document.getElementById(
     "deckbuilderBatchUpscaleButton",
   );
-  const statsButton = document.getElementById("deckbuilderStatsButton");
   const deckNameInput = document.getElementById("deckbuilderDeckNameInput");
   const deckTypeSelect = document.getElementById("deckbuilderDeckTypeSelect");
   const saveDeckButton = document.getElementById("deckbuilderSaveDeckButton");
@@ -1401,181 +1400,13 @@
     }
   }
 
-  function setDeckbuilderStatsModalVisible(isVisible) {
-    if (!statsModal) {
-      return;
-    }
-
-    statsModal.classList.toggle("hidden", !isVisible);
-    statsModal.setAttribute("aria-hidden", isVisible ? "false" : "true");
-
-    if (isVisible) {
-      updateDeckbuilderStatsModal();
-    }
-  }
-
-  function openDeckbuilderStatsModal() {
-    hideHoverPreview();
-    setDeckbuilderCopyMenuOpen(false);
-    setDeckbuilderContextMenuOpen(false);
-    setLandPaletteContextMenuOpen(false);
-    setDeckbuilderStatsModalVisible(true);
-  }
-
-  function closeDeckbuilderStatsModal() {
-    setDeckbuilderStatsModalVisible(false);
-  }
-
-  function getDeckbuilderStatsCards() {
-    return getDeckbuilderCards(deckList).map(function (cardElement) {
-      const colorIdentity = parseDeckbuilderColorIdentity(
-        cardElement.dataset.cardColorIdentity || "[]",
-      );
-      const typeLine = String(cardElement.dataset.cardTypeLine || "").trim();
-      const cardName = String(cardElement.dataset.cardName || "").trim();
-      const manaValue = parseFloat(cardElement.dataset.cardManaValue || "");
-      const rarity = String(cardElement.dataset.cardRarity || "")
-        .trim()
-        .toLowerCase();
-      const isBasicLand = cardElement.dataset.isBasicLand === "1";
-
-      return {
-        cardName: cardName,
-        colorIdentity: colorIdentity,
-        typeLine: typeLine,
-        manaValue: Number.isFinite(manaValue) ? manaValue : 0,
-        rarity: rarity,
-        isBasicLand: isBasicLand,
-      };
-    });
-  }
-
-  function getDeckbuilderPrimaryType(typeLine) {
-    const cleanTypeLine = String(typeLine || "").toLowerCase();
-
-    if (cleanTypeLine.indexOf("land") !== -1) {
-      return "Land";
-    }
-
-    if (cleanTypeLine.indexOf("creature") !== -1) {
-      return "Creature";
-    }
-
-    if (cleanTypeLine.indexOf("instant") !== -1) {
-      return "Instant";
-    }
-
-    if (cleanTypeLine.indexOf("sorcery") !== -1) {
-      return "Sorcery";
-    }
-
-    if (cleanTypeLine.indexOf("artifact") !== -1) {
-      return "Artifact";
-    }
-
-    if (cleanTypeLine.indexOf("enchantment") !== -1) {
-      return "Enchantment";
-    }
-
-    if (cleanTypeLine.indexOf("planeswalker") !== -1) {
-      return "Planeswalker";
-    }
-
-    if (cleanTypeLine.indexOf("battle") !== -1) {
-      return "Battle";
-    }
-
-    return "Other";
-  }
-
-  function getDeckbuilderStatsColorLabel(cardInfo) {
-    const colors = cardInfo.colorIdentity || [];
-
-    if (!colors.length) {
-      return "Colorless";
-    }
-
-    if (colors.length >= 2) {
-      return "Multicolor";
-    }
-
-    const colorSymbol = colors[0];
-
-    if (colorSymbol === "W") {
-      return "White";
-    }
-
-    if (colorSymbol === "U") {
-      return "Blue";
-    }
-
-    if (colorSymbol === "B") {
-      return "Black";
-    }
-
-    if (colorSymbol === "R") {
-      return "Red";
-    }
-
-    if (colorSymbol === "G") {
-      return "Green";
-    }
-
-    return "Colorless";
-  }
-
-  function incrementDeckbuilderStatsCount(counts, keyName) {
-    const cleanKeyName = String(keyName || "").trim();
-
-    if (!cleanKeyName) {
-      return;
-    }
-
-    counts[cleanKeyName] = (counts[cleanKeyName] || 0) + 1;
-  }
-
-  function renderDeckbuilderStatsRows(containerElement, rows) {
-    if (!containerElement) {
-      return;
-    }
-
-    containerElement.innerHTML = "";
-
-    rows.forEach(function (rowData) {
-      const row = document.createElement("div");
-      row.className = "custom-draft-stat-row";
-
-      const label = document.createElement("span");
-      label.textContent = rowData.label;
-
-      const value = document.createElement("strong");
-      value.textContent = String(rowData.value || 0);
-
-      row.appendChild(label);
-      row.appendChild(value);
-      containerElement.appendChild(row);
-    });
-  }
-
-  function getDeckbuilderStatsCardsForSharedModal() {
-    return getDeckbuilderCards(deckList).map(function (cardElement) {
-      return {
-        cardUuid: cardElement.dataset.cardUuid,
-        entryId: cardElement.dataset.deckCardId || cardElement.dataset.draftTestPickId,
-        filtered: deckbuilderCardMatchesDeckFilters(cardElement),
-        manaCost: cardElement.dataset.cardManaCost || "",
-        cardName: String(cardElement.dataset.cardName || "").trim(),
-        colorIdentity: parseDeckbuilderColorIdentity(
-          cardElement.dataset.cardColorIdentity || "[]",
-        ),
-        typeLine: String(cardElement.dataset.cardTypeLine || "").trim(),
-        manaValue: cardElement.dataset.cardManaValue || "",
-        rarity: String(cardElement.dataset.cardRarity || "")
-          .trim()
-          .toLowerCase(),
-        isBasicLand: cardElement.dataset.isBasicLand === "1",
-      };
-    });
+  function getDeckbuilderAnalysisEntries() {
+    return getDeckbuilderCards(deckList).map(card => ({
+      cardUuid: card.dataset.cardUuid,
+      cardName: String(card.dataset.cardName || "").trim(),
+      role: card.dataset.deckRole || "main",
+      filtered: deckbuilderCardMatchesDeckFilters(card),
+    }));
   }
 
   async function submitDeckbuilderAjax(actionUrl, formData) {
@@ -1897,6 +1728,7 @@
 
     try {
       const payload = await submitDeckbuilderAjax(saveDeckUrl, formData);
+      document.dispatchEvent(new CustomEvent("deckbuilder:saved"));
 
       if (deckNameInput && payload.deck_name) {
         deckNameInput.value = payload.deck_name;
@@ -2680,6 +2512,7 @@
       throw new Error((payload && payload.message) || "Deck update failed.");
     }
 
+    document.dispatchEvent(new CustomEvent("deckbuilder:saved"));
     const safePayload = getSafeDeckbuilderPayload(payload);
     if (payload.organization?.groups) deckbuilderOrganization = payload.organization;
     const existingFilterMetadata = getDeckbuilderExistingFilterMetadata();
@@ -6227,10 +6060,35 @@
     });
   }
 
-  const deckbuilderStatsModal = window.iMomirStatsModal.init({
+  // Lab exclusions only populate the existing selection toolbar. Only the
+  // user's normal Builder commands can move selected copies out of the deck.
+  function selectLabCards(deckId,selection){
+    if(String(deckId)!==workspace.dataset.deckId||!Array.isArray(selection)||!selection.length)return;
+    const selected=new Set();
+    const cards=getDeckbuilderCards(deckList);
+    for(const {printing,count} of selection){
+      if(!printing||!Number.isInteger(count)||count<1)return;
+      const copies=cards.filter(c=>!selected.has(c)&&c.dataset.cardUuid===printing&&
+        (c.dataset.deckRole||'main')==='main').slice(0,count);
+      if(copies.length!==count){
+        window.alert('The deck changed. Reopen Bracket Lab to check the selected cards.');
+        return;
+      }
+      copies.forEach(c=>selected.add(c));
+    }
+    if([...selected].some(c=>!deckbuilderCardMatchesDeckFilters(c)))clearDeckFilters();
+    clearDeckbuilderSelection();
+    selected.forEach(c=>setDeckbuilderCardSelected(c,true));
+    selected.values().next().value.scrollIntoView({block:'nearest',inline:'nearest'});
+  }
+
+  const deckbuilderStatsModal = window.DeckAnalysis.init({
+    selectInBuilder: selectLabCards,
     openButtonId: "deckbuilderStatsButton",
-    context: "Deck",
-    getSubtitle: () => (document.getElementById("deckbuilderDeckNameInput")?.value || "Deck") + " · Main deck",
+    getDeckId: () => workspace.dataset.deckId,
+    getName: () => deckNameInput?.value,
+    getFormat: () => deckTypeSelect?.value,
+    getProvider: () => document.getElementById("commanderScorer")?.value,
 
     beforeOpen: function () {
       hideHoverPreview();
@@ -6239,7 +6097,10 @@
       setLandPaletteContextMenuOpen(false);
     },
 
-    getCards: getDeckbuilderStatsCardsForSharedModal,
+    getCards: getDeckbuilderAnalysisEntries,
+    getSideboard: () => sideboardList ? getDeckbuilderCards(sideboardList).map(card => ({
+      cardUuid: card.dataset.cardUuid, cardName: card.dataset.cardName,
+    })) : [],
 
   });
 
@@ -6873,4 +6734,13 @@
   bindCardContextMenus();
   bindDeckbuilderSelectionHandlers();
   updateCounts();
+  if(location.hash==='#bracket-lab'){
+    const key='deckadence.lab.'+workspace.dataset.deckId;
+    history.replaceState(history.state,'',location.pathname+location.search);
+    try{
+      const pending=sessionStorage.getItem(key);
+      sessionStorage.removeItem(key);
+      if(pending)selectLabCards(workspace.dataset.deckId,JSON.parse(pending));
+    }catch{window.alert('Reopen Bracket Lab in Deck Builder to select the cards.')}
+  }
 })();

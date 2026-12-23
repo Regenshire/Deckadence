@@ -19,8 +19,12 @@
           Print / Export
         </h2>
         <p class="campaign-add-pack-subtitle">
+          {% if print_export_pdf_only %}
+          Print the selected layout to PDF.
+          {% else %}
           Print this {{ print_export_subject_label|default("deck") }} to PDF or
           export card images and XML for proxy printing.
+          {% endif %}
         </p>
       </div>
 
@@ -46,10 +50,12 @@
       <input type="hidden" name="pack_ids" value="{{ pack_id }}" />
       {% endfor %}
 
+      {% if not print_export_pdf_only %}
       <div class="tracking-tag-print-controls">
         <label class="toggle-row" title="Apply Printed to the cards included in a successfully created PDF."><span>Mark as Printed</span><input type="checkbox" id="printExportMarkPrinted" name="mark_as_printed" value="1"></label>
         <button type="button" id="printExportClearPrinted" class="tracking-tag-link" title="Remove Printed from every card in the app">Clear Printed Tag (all cards)</button>
       </div>
+      {% endif %}
       <div class="print-export-main-actions">
         <button
           type="button"
@@ -59,6 +65,7 @@
           Print to PDF
         </button>
 
+        {% if not print_export_pdf_only %}
         <button
           type="button"
           id="printExportExportZipButton"
@@ -75,13 +82,16 @@
         >
           Export to Zip
         </button>
+        {% endif %}
       </div>
 
+      {% if not print_export_pdf_only %}
       {% if print_export_defaults and not print_export_defaults.export_enabled
       %}
       <div class="print-export-warning">
         Chaos Draft Card Image Export is disabled in Settings.
       </div>
+      {% endif %}
       {% endif %}
 
       <button
@@ -99,6 +109,12 @@
         class="print-export-settings-panel hidden"
         aria-hidden="true"
       >
+        {% if print_export_catalogue | default(false) %}
+        <label class="toggle-row">
+          <span id="catalogueQuantityLabel">Use catalogue quantities</span>
+          <input type="checkbox" name="catalogue_quantities" value="1" />
+        </label>
+        {% endif %}
         {% if print_export_include_sideboard_option | default(false) %}
         <label class="toggle-row">
           <span>Include Sideboard</span>
@@ -107,6 +123,7 @@
         </label>
         {% endif %}
 
+        {% if not print_export_pdf_only %}
         <label class="toggle-row">
           <span>Show Custom Card Labels</span>
           <input type="hidden" name="show_print_export_labels" value="0" />
@@ -157,7 +174,7 @@
               <input type="radio" name="label_text_mode" value="pack_code" />
               {% endif %}
 
-              <span>{{ 'Show Package Name' if print_export_hide_pack_labels else 'Show Pack Code / Deck Name' }}</span>
+              <span>{{ 'Show Catalogue Name' if print_export_catalogue else ('Show Package Name' if print_export_hide_pack_labels else 'Show Pack Code / Deck Name') }}</span>
             </label>
 
             <label>
@@ -178,9 +195,11 @@
           </div>
         </label>
 
+        {% endif %}
         <div class="print-export-settings-section">
           <div class="print-export-settings-section-title">PDF Printing</div>
 
+          {% if not print_export_pdf_only %}
           <div class="toggle-row print-tuning-launch-row">
             <div><span>Print Tuning</span><small id="printTuningSummary">None</small></div>
             <input type="hidden" id="printTuningSettings" name="print_tuning"
@@ -188,6 +207,7 @@
             <button type="button" id="printTuningOpen" class="action-button secondary-button">Adjust color &amp; tone</button>
           </div>
 
+          {% endif %}
           <label class="toggle-row">
             <span>Print Card Backs</span>
             <input type="hidden" name="print_card_backs" value="0" />
@@ -315,6 +335,7 @@
               %}
             />
           </label>
+          {% if not print_export_pdf_only %}
           {% if not print_export_hide_pack_labels %}<label class="toggle-row">
             <span
               >{{ print_export_pack_label_card_label | default("Include Pack
@@ -529,6 +550,7 @@
               %}
             />
           </label>
+          {% endif %}
         </div>
       </div>
 
@@ -613,6 +635,8 @@
     </form>
   </div>
 </div>
+{% if not print_export_pdf_only %}
 {% include "_print_tuning_modal.html" %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/print_tuning.css', v='5') }}">
 <script src="{{ url_for('static', filename='js/print_tuning.js', v='6') }}"></script>
+{% endif %}

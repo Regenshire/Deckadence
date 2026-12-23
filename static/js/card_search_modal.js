@@ -387,6 +387,94 @@
     const resultsSummary = getElement("customDraftSearchSummary");
     const addedCountLabel = getElement("customDraftSearchAddedCount");
     const seeAnyPrinting = getElement("customDraftSeeAnyPrinting");
+    const catalogueFilter = getElement("customDraftCatalogueFilter");
+    const catalogueOnly = getElement("customDraftCatalogueOnly");
+    const catalogueStatus = getElement("customDraftCatalogueStatus");
+    const catalogueOptions = getElement("customDraftCatalogueOptions");
+
+    function activeCatalogueStatus() {
+      return !activeChangePrintingState && !imagePicker && catalogueOnly?.checked ? catalogueStatus.value : "";
+    }
+
+    function applyCatalogueScope(params) {
+      const status = activeCatalogueStatus();
+      if (status) params.set("catalogue_status", status);
+    }
+
+    function syncCatalogueFilter() {
+      catalogueFilter?.classList.toggle("hidden", imagePicker || Boolean(activeChangePrintingState));
+      const enabled = Boolean(activeCatalogueStatus());
+      catalogueOnly?.setAttribute("aria-expanded", String(enabled));
+      catalogueOptions?.classList.toggle("hidden", !enabled);
+    }
+
+    // Selections span pages. Validate just those UUIDs, independently of the
+    // visible result page, before enabling Add selected under a new scope.
+    let selectionCheck = null;
+    function cancelSelectionCheck() {
+      selectionCheck?.abort();
+      selectionCheck = null;
+    }
+    async function checkCatalogueSelection() {
+      cancelSelectionCheck();
+      const status = activeCatalogueStatus();
+      if (!status || !selectedCards.size) {
+        syncPrintingSelections();
+        return;
+      }
+      const controller = selectionCheck = new AbortController();
+      const ids = [...selectedCards.keys()];
+      syncPrintingSelections();
+      try {
+        const response = await fetch(catalogueFilter.dataset.matchesUrl, {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({card_uuids: ids, catalogue_status: status}),
+          signal: controller.signal,
+        });
+        const data = await response.json();
+        if (controller !== selectionCheck) return;
+        if (!response.ok || !data.ok) throw new Error("Catalogue check failed.");
+        const allowed = new Set(data.card_uuids);
+        for (const id of ids) if (!allowed.has(id)) selectedCards.delete(id);
+      } catch (error) {
+        if (controller !== selectionCheck) return;
+        for (const id of ids) selectedCards.delete(id);
+        setSearchStatus("Could not verify earlier selections. Please select those cards again.", true);
+      } finally {
+        if (controller === selectionCheck) {
+          selectionCheck = null;
+          syncPrintingSelections();
+        }
+      }
+    }
+
+    function refreshCatalogueFilter() {
+      syncCatalogueFilter();
+      // Drop old results and expanded printings before the next response arrives.
+      // Never include a previously selected off-page printing in a narrower search.
+      const fromList = importedSearchCards !== null || bulkImportButton?.disabled;
+      checkCatalogueSelection();
+      closeCardPreview(false);
+      currentSearchTotalCount = 0;
+      updateAddAllResultsButtonState();
+      clearSearchResults();
+      hidePagination();
+      if (fromList) {
+        runBulkImportSearch();
+      } else if (getAdvancedSearchHasAnyValue()) {
+        runCardSearch(1);
+      } else {
+        ++cardSearchRevision;
+        cardSearchController?.abort();
+        cardSearchController = null;
+        searchButton.disabled = false;
+        searchButton.classList.remove("action-button-loading");
+        searchButton.textContent = "Search";
+        setSearchStatus("", false);
+      }
+    }
+
     let addedThisSession = 0;
     let switchedThisSession = 0;
     let searchOpener = null;
@@ -567,7 +655,7 @@
     function updateAddAllResultsButtonState() {
       moreOptionsButton?.classList.toggle("hidden", Boolean(activeChangePrintingState));
       if (customCardButton) {
-        customCardButton.classList.toggle("hidden", Boolean(activeChangePrintingState) || !config.addUrl);
+        customCardButton.classList.toggle("hidden", Boolean(activeChangePrintingState) || !(config.addUrl || config.addPrintings));
       }
       if (!addAllResultsButton) {
         return;
@@ -793,7 +881,7 @@
           card.card_name + " · " + card.set_code + " #" + card.collector_number);
         row.querySelector(".card-search-added-badge").textContent = current ? "Current" : "Added";
       });
-      selectedButton.disabled = selectionBusy || !selectedCards.size;
+      selectedButton.disabled = selectionBusy || Boolean(selectionCheck) || !selectedCards.size;
       selectedButton.textContent = selectionBusy ? (activeChangePrintingState || switchingPreviewPrinting ? "Switching…" : "Adding…") :
         activeChangePrintingState ? "Use selected printing" : "Add selected" + (selectedCards.size ? " (" + selectedCards.size + ")" : "");
       clearSelectionButton.classList.toggle("hidden", !selectedCards.size);
@@ -973,8 +1061,33 @@
       return button;
     }
 
+    // Some destinations can save a whole selection as a single undoable edit.
+    // Only mark rows as added after that edit succeeds, including off-page rows.
+    async function savePrintings(cards, unmatched = 0) {
+      const manageBusy = !selectionBusy;
+      if (manageBusy) setSelectionBusy(true);
+      try {
+        if (!cards?.length) throw new Error("No matching printings found.");
+        const count = await config.addPrintings(cards);
+        for (const card of cards) {
+          clientAddedCardUuidLookup.add(card.card_uuid);
+          if (card.card_name) clientAddedCardNameLookup.add(card.card_name.trim().toLowerCase());
+          selectedCards.delete(card.card_uuid);
+        }
+        recordAdded(count);
+        const message = count + (count === 1 ? " card added." : " cards added.");
+        setSearchStatus(message + (unmatched ? " " + unmatched + " unmatched. Check your list." : ""), false, unmatched ? "" : "success");
+        return true;
+      } catch (error) {
+        setSearchStatus(error.message || "Could not add cards. Your selection has been kept.", true);
+        return false;
+      } finally {
+        if (manageBusy) setSelectionBusy(false);
+      }
+    }
+
     async function addSelectedPrintings() {
-      if (selectionBusy || !selectedCards.size) return;
+      if (selectionBusy || selectionCheck || !selectedCards.size) return;
       const cards = [...selectedCards.values()];
       setSelectionBusy(true);
       if (imagePicker) {
@@ -988,6 +1101,11 @@
           setSelectionBusy(false);
         }
         if (saved) close();
+        return;
+      }
+      if (config.addPrintings && !activeChangePrintingState && !switchSelectedPrintings) {
+        try { await savePrintings(cards); }
+        finally { setSelectionBusy(false); }
         return;
       }
       let failed = 0;
@@ -1789,7 +1907,7 @@
     }
 
     function getAdvancedSearchHasAnyValue() {
-      if (window.DeckadenceCardTags?.active("search")) return true;
+      if (activeCatalogueStatus() || window.DeckadenceCardTags?.active("search")) return true;
       return Boolean(
         searchSortSelect?.value === "date_newest" || searchSortSelect?.value === "date_oldest" ||
         (searchInput && (searchInput.value || "").trim()) ||
@@ -1813,6 +1931,7 @@
 
     function buildAdvancedCardSearchUrl(page, baseUrl) {
       const params = new URLSearchParams();
+      applyCatalogueScope(params);
       const tags = window.DeckadenceCardTags?.values("search");
       tags?.include.forEach(id => params.append("include_tag", id));
       tags?.exclude.forEach(id => params.append("exclude_tag", id));
@@ -2372,6 +2491,7 @@
         let totalPages = 1;
         do {
           const url = new URL(config.searchUrl, location.href);
+          applyCatalogueScope(url.searchParams);
           url.searchParams.set("printing_card_uuid", groupElement.dataset.primaryCardUuid);
           url.searchParams.set("page_size", "1000");
           url.searchParams.set("page", String(page));
@@ -2839,6 +2959,7 @@
         config.addAllResultsText || "Add All Results to Set";
 
       addAllResultsButton.disabled = true;
+      if (config.addPrintings) setSelectionBusy(true);
       addAllResultsButton.classList.add("action-button-loading");
       addAllResultsButton.textContent = "Adding...";
       setSearchStatus(
@@ -2865,6 +2986,10 @@
           );
         }
 
+        if (config.addPrintings) {
+          await savePrintings(payload.matches, payload.unmatched_count);
+          return;
+        }
         setSearchStatus(
           (payload.message || "Matching cards added.") +
             " Reloading card list...",
@@ -2881,6 +3006,7 @@
           true,
         );
       } finally {
+        if (config.addPrintings) setSelectionBusy(false);
         addAllResultsButton.classList.remove("action-button-loading");
         addAllResultsButton.textContent = defaultButtonText;
         updateAddAllResultsButtonState();
@@ -2912,6 +3038,7 @@
         formData.append("import_file", bulkImportFile.files[0]);
       }
 
+      applyCatalogueScope(formData);
       return formData;
     }
 
@@ -2929,6 +3056,12 @@
       currentSearchTotalCount = 0;
       updateAddAllResultsButtonState();
 
+      const revision = ++cardSearchRevision;
+      cardSearchController?.abort();
+      cardSearchController = null;
+      searchButton.disabled = false;
+      searchButton.classList.remove("action-button-loading");
+      searchButton.textContent = "Search";
       bulkImportButton.disabled = true;
       bulkImportButton.classList.add("action-button-loading");
       bulkImportButton.textContent = "Loading List...";
@@ -2945,6 +3078,7 @@
 
         const payload = await response.json();
 
+        if (revision !== cardSearchRevision) return;
         if (!response.ok || !payload.ok) {
           throw new Error(payload.message || "Bulk import search failed.");
         }
@@ -2972,6 +3106,7 @@
         setBulkImportPanelOpen(false);
         searchResults.querySelector(".card-search-printings-toggle")?.focus();
       } catch (error) {
+        if (revision !== cardSearchRevision) return;
         console.error(error);
         clearSearchResults();
         setSearchStatus(error.message || "Bulk import search failed.", true);
@@ -3010,6 +3145,7 @@
         return;
       }
 
+      if (config.addPrintings) setSelectionBusy(true);
       bulkImportAddMostRecentButton.disabled = true;
       bulkImportAddMostRecentButton.classList.add("action-button-loading");
       const bulkImportAddMostRecentDefaultText =
@@ -3032,6 +3168,10 @@
           throw new Error(payload.message || "Direct import failed.");
         }
 
+        if (config.addPrintings) {
+          if (await savePrintings(payload.matches, payload.unmatched_count)) setBulkImportPanelOpen(false);
+          return;
+        }
         const statusText =
           payload.message ||
           "Imported " + (payload.added_count || 0) + " card(s).";
@@ -3045,6 +3185,7 @@
         console.error(error);
         setSearchStatus(error.message || "Direct import failed.", true);
       } finally {
+        if (config.addPrintings) setSelectionBusy(false);
         bulkImportAddMostRecentButton.disabled = false;
         bulkImportAddMostRecentButton.classList.remove("action-button-loading");
         bulkImportAddMostRecentButton.textContent =
@@ -3053,6 +3194,9 @@
     }
 
     async function addCard(cardUuid, button, customCardCreation = false, isFoil = false) {
+      if (config.addPrintings && cardUuid) {
+        return savePrintings([{card_uuid: cardUuid, is_foil: isFoil}]);
+      }
       if (!cardUuid || !button || !config.addUrl) {
         return;
       }
@@ -3293,6 +3437,7 @@
 
       searchOpener = document.activeElement;
       restoreSearchWindowSize();
+      syncCatalogueFilter();
       syncPrintingSelections();
       searchOverlay.classList.remove("hidden");
       searchOverlay.setAttribute("aria-hidden", "false");
@@ -3345,6 +3490,7 @@
       cardSearchController?.abort();
       closeModalImageZoom(false);
       closeCardPreview(false);
+      cancelSelectionCheck();
       selectedCards.clear();
 
       abortPrintingRequests();
@@ -3426,9 +3572,9 @@
 
       setModalTitle(
         "Change Printing",
-        "Choose a replacement printing for " +
+        activeChangePrintingState.subtitle || ("Choose a replacement printing for " +
           activeChangePrintingState.cardName +
-          ". The special slot category will be preserved.",
+          ". The special slot category will be preserved."),
       );
 
       clearSearchResults();
@@ -3482,6 +3628,8 @@
     }
 
     function clearSearchFilters() {
+      cancelSelectionCheck();
+      syncPrintingSelections();
       ++cardSearchRevision;
       cardSearchController?.abort();
       if (searchButton) {
@@ -3491,6 +3639,9 @@
       }
       window.DeckadenceCardTags?.reset("search");
       if (seeAnyPrinting) seeAnyPrinting.checked = false;
+      if (catalogueOnly) catalogueOnly.checked = false;
+      if (catalogueStatus) catalogueStatus.value = "available";
+      syncCatalogueFilter();
       currentSearchTotalCount = 0;
       updateAddAllResultsButtonState();
 
@@ -3586,6 +3737,8 @@
           hidePagination();
         }
       });
+      catalogueOnly?.addEventListener("change", refreshCatalogueFilter);
+      catalogueStatus?.addEventListener("change", refreshCatalogueFilter);
       seeAnyPrinting?.addEventListener("change", () => {
         searchResults.querySelectorAll(".custom-draft-card-search-group").forEach(group => {
           if (!seeAnyPrinting.checked) {

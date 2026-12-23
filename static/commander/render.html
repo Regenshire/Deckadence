@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="../vendor/fontawesome/css/all.min.css">
+<link rel="stylesheet" href="paper.css">
+<style>
+  * { box-sizing:border-box }
+  body { margin:0; font:15px/1.4 "Segoe UI",Arial,sans-serif }
+  /* The viewport includes the full bleed. All content uses the finished width. */
+  body>.report { position:absolute; left:calc(100vw * 3 / 69); top:calc(100vh * 3 / 94);
+    width:calc(100vw * 63 / 69); border-radius:0; box-shadow:none; overflow:visible }
+</style>
+<style id="size"></style>
+<script src="reports.js"></script>
+</head>
+<body>
+<script>
+  const {face,sheets}=window.CommanderCards;
+  async function ready() {
+    // Roster pages are hidden outside print media. Activate their fonts before PDF capture.
+    await Promise.all([document.fonts.load("16px Beleren"), document.fonts.load("16px Plantin"),
+      ...Array.from(document.images, img => img.decode())]);
+    await document.fonts.ready;
+  }
+  async function renderCard(deck,layout) {
+    document.body.innerHTML=face(deck,layout);
+    await ready();
+  }
+  async function renderRoster(decks,size) {
+    document.getElementById("size").textContent=`@page {size: ${size} portrait; margin:0}`;
+    document.body.innerHTML=`<div id="paper">${sheets(decks,{layout:"roster",size}).join("")}</div>`;
+    await ready();
+  }
+</script>
+</body>
+</html>

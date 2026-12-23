@@ -156,20 +156,21 @@ if (-not (Test-Path $StartBatSource)) {
     throw "Start_Deckadence.bat was not found: $StartBatSource"
 }
 
-$PythonCommand = Get-Command `
-    "python" `
-    -ErrorAction SilentlyContinue
-
-if (-not $PythonCommand) {
-    throw "Python was not found in the current environment."
-}
+$ProjectPython = Join-Path $RepoRoot ".venv\Scripts\python.exe"
+$BuildPython = if (Test-Path -LiteralPath $ProjectPython -PathType Leaf) { $ProjectPython } else { "python" }
+$PythonCommand = Get-Command $BuildPython -ErrorAction Stop
 
 $PyInstallerVersion = & $PythonCommand.Source `
     -m PyInstaller `
     --version
 
 if ($LASTEXITCODE -ne 0) {
-    throw "PyInstaller is not installed for the selected Python environment."
+    throw "Install release dependencies with $($PythonCommand.Source) -m pip install -r requirements.txt -r scanner/requirements.txt"
+}
+
+& $PythonCommand.Source -I -B (Join-Path $RepoRoot "scanner/models.py")
+if ($LASTEXITCODE -ne 0) {
+    throw "Scanner preflight failed. Install scanner/requirements.txt and check the model files in docs/live-card-scanner.md."
 }
 
 $WaitressVersion = & $PythonCommand.Source `

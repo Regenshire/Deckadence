@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Trust the camera certificate · Deckadence</title>
+<style>
+  * { box-sizing:border-box }
+  body { margin:0;background:#0c1018;color:#c4d0e3;font:16px/1.5 "Segoe UI",system-ui,sans-serif }
+  main { width:min(100%,620px);margin:auto;padding:clamp(20px,5vw,44px) 20px }
+  header { color:#99c1ff;font-size:14px;font-weight:600 }
+  h1 { margin:12px 0 6px;letter-spacing:-.6px;font-size:clamp(25px,5vw,32px);line-height:1.2 }
+  h1,b { color:#f5f8ff }
+  p { margin:0 }
+  ol { list-style:none;counter-reset:step;padding:0;margin:24px 0 }
+  li { counter-increment:step;position:relative;padding-left:42px;margin-top:19px }
+  li::before { content:counter(step);position:absolute;left:0;top:0;background:#1d3356;color:#acd1ff;
+    width:29px;line-height:29px;text-align:center;border-radius:50%;font-weight:600;font-variant-numeric:tabular-nums }
+  li strong { display:block;margin-bottom:3px;color:white }
+  aside { background:#172336;padding:14px 16px;border-radius:12px;font-size:14px }
+  #android:target ~ main .iphone, #android:not(:target) ~ main .android { display:none }
+</style>
+</head>
+<body>
+<div id="iphone"></div><div id="android"></div>
+<main>
+  <header>Deckadence &nbsp; / &nbsp; Live camera</header>
+  <h1>Trust the camera certificate on <span class="iphone">iPhone</span><span class="android">Android</span></h1>
+  <p>Already connected? You’re all set. You can also choose <b>Take photos</b> without installing a certificate.</p>
+  <ol>
+    <li><strong>Get the certificate from your computer</strong>
+      In <b>Card Catalogue → Phone → Live camera</b>, select <b>First time? Get the camera certificate</b>.
+      Scan the certificate QR code with your phone.
+      <span class="iphone">Open it in Safari and allow the profile download.</span>
+      <span class="android">Save <b>Deckadence-camera.cer</b> to Downloads.</span>
+    </li>
+    <li><strong>Check the certificate</strong>
+      Only use your own computer on a private network. Compare the SHA-256 fingerprint in the certificate details with the one shown on your computer.
+      If you can’t verify a match, stop and use <b>Take photos</b>.
+    </li>
+    <li class="iphone"><strong>Install the profile</strong>
+      Open <b>Settings → Profile Downloaded</b>. Tap <b>Install</b> and follow the prompts. If the profile has expired, scan the certificate QR code again.
+    </li>
+    <li class="iphone"><strong>Turn on trust</strong>
+      Go to <b>Settings → General → About → Certificate Trust Settings</b>. Enable full trust for the verified <b>Deckadence camera</b> certificate and confirm.
+    </li>
+    <li class="android"><strong>Find the certificate settings</strong>
+      Search Settings for <b>Install a certificate</b>. On Pixel, look under <b>Encryption &amp; credentials</b>. On Samsung, look for <b>Install from device storage</b>.
+    </li>
+    <li class="android"><strong>Install the CA certificate</strong>
+      Select <b>CA certificate</b>, unlock your phone if prompted, then choose <b>Deckadence-camera.cer</b> from Downloads. Follow the prompts to install it.
+    </li>
+    <li><strong>Connect the camera</strong>
+      On the computer, select <b>Back to pairing</b>. Scan the pairing QR code with your phone, tap <b>Start camera</b> and allow camera access.
+    </li>
+  </ol>
+  <aside>Trusting a root certificate affects your whole phone. If a security warning remains or your device blocks installation, use <b>Take photos</b> instead.</aside>
+</main>
+</body>
+</html>

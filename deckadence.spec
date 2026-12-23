@@ -15,12 +15,11 @@ hiddenimports += collect_submodules('modes')
 hiddenimports += collect_submodules('ui')
 hiddenimports += collect_submodules('plugin_system')
 
-# Baseline only tracked shipped resources; portable backups exclude unchanged defaults.
-import hashlib
-import json
 from pathlib import Path
 
 ROOT = Path(SPECPATH)
+scanner_files = runpy.run_path(str(ROOT / 'scanner/models.py'))['release_files']()
+hiddenimports += ['pyclipper', 'onnxruntime', 'rapidocr_onnxruntime', 'cheroot.wsgi', 'cheroot.ssl.builtin']
 release_settings = runpy.run_path(str(ROOT / 'settings.py'))
 # Bundle the same validated source payload as the standalone Studio ZIP.
 # Local models, virtual environments and user prompt overrides are excluded.
@@ -31,19 +30,9 @@ studio_datas = [(str(path), str(Path('plugin_src/card-finishing-studio') / Path(
 # MPCFill is an application feature; its modules and UI ship with the app.
 runpy.run_path(str(ROOT / 'plugin_src/check_mpcfill.py'))['validate_application'](ROOT)
 compile((ROOT / 'plugin_system/python_runtime.py').read_bytes(), 'plugin_system/python_runtime.py', 'exec')
-PREFIXES = ("print/templates/", "static/sil/", "static/img/card_backs/", "static/img/pack_art/")
-listing = subprocess.check_output(["git", "ls-tree", "-r", "-z", "--name-only", "HEAD"], cwd=ROOT).decode().split("\0")
-files, cutting = {}, {}
-for name in listing:
-    if not name.startswith(PREFIXES) or Path(name).suffix.lower() not in {".ini", ".json", ".png", ".jpg", ".jpeg", ".webp", ".svg", ".pdf", ".dxf", ".fcm", ".studio3"}:
-        continue
-    data = (ROOT / name).read_bytes()
-    if Path(name).suffix.lower() in {".ini", ".json", ".svg"}:
-        data = data.replace(b"\r\n", b"\n")
-    files[name] = hashlib.sha256(data).hexdigest()
-    if name == "static/sil/Studio3/templates.json":
-        cutting = {item["filename"]: item for item in json.loads(data).get("templates", [])}
-(ROOT / "backup_defaults.json").write_text(json.dumps({"files": files, "cutting_templates": cutting}, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+assets = runpy.run_path(str(ROOT / 'release_assets.py'))
+assets['write_backup_defaults'](ROOT)
+excluded_asset = assets['excluded_asset']
 
 
 a = Analysis(
@@ -67,11 +56,9 @@ a = Analysis(
     optimize=0,
 )
 
-a.datas = [
-    data_item
-    for data_item in a.datas
-    if not data_item[0].lower().endswith(".psd")
-]
+# Recursive PyInstaller inputs include ignored files in a developer checkout.
+a.datas = [item for item in a.datas if not excluded_asset(item[0])] + scanner_files
+a.binaries = [item for item in a.binaries if not excluded_asset(item[0])]
 
 pyz = PYZ(a.pure)
 
@@ -104,6 +91,9 @@ coll = COLLECT(
 )
 
 distribution_dir = os.path.join(DISTPATH, 'Deckadence')
+# A version check alone skips all lazy imports and native libraries.
+subprocess.run([os.path.join(distribution_dir, os.path.basename(exe.name)), '--check-scanner'],
+               cwd=distribution_dir, check=True, timeout=120)
 
 # A self-contained helper runs outside the files it replaces. In particular,
 # Windows must not load this helper from the live application's _internal.
@@ -154,17 +144,4 @@ exec ./Start_Deckadence.command "$@"
                           'CFBundleShortVersionString': release_version,
                           'CFBundleName': 'Deckadence', 'CFBundlePackageType': 'APPL'}, stream)
 
-for distribution_filename in (
-    'README.md',
-    'LICENSE.txt',
-):
-    source_path = os.path.join(SPECPATH, distribution_filename)
-    destination_path = os.path.join(
-        distribution_dir,
-        distribution_filename,
-    )
-
-    shutil.copy2(
-        source_path,
-        destination_path,
-    )
+assets['write_release_docs'](ROOT, Path(distribution_dir))

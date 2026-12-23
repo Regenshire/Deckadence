@@ -140,7 +140,12 @@ def prepare_launch():
     parser.add_argument("--port", type=int)
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--version", action="version", version=APP_VERSION)
+    parser.add_argument("--check-scanner", action="store_true", help="Verify the bundled scanner offline and exit.")
     args = parser.parse_args()
+    if args.check_scanner:
+        from scanner.check import check_scanner
+        check_scanner()
+        raise SystemExit(0)
     if args.port is not None:
         if not 1 <= args.port <= 65535:
             parser.error("Choose a port from 1 to 65535.")
