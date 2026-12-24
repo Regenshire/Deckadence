@@ -4,8 +4,21 @@ import runpy
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_submodules
+
+# The shell's PATH can put an unrelated Java installation ahead of Python.
+# Prefer one complete VC++ runtime for both the app and its update helper.
+# This PATH belongs only to the PyInstaller process and its children.
+if sys.platform == 'win32':
+    prefix = Path(sys.base_prefix)
+    crt = ('msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
+    for folder in (prefix, prefix / 'Library' / 'bin'):
+        if all((folder / name).is_file() for name in crt):
+            os.environ['PATH'] = str(folder) + os.pathsep + os.environ.get('PATH', '')
+            print(f'Windows C++ runtime from {folder}', flush=True)
+            break
 
 hiddenimports = ['paths', 'settings', 'image_export_templates', 'pack_label_templates']
 # This installer is reached only when the user sets up Studio.
@@ -15,10 +28,10 @@ hiddenimports += collect_submodules('modes')
 hiddenimports += collect_submodules('ui')
 hiddenimports += collect_submodules('plugin_system')
 
-from pathlib import Path
-
 ROOT = Path(SPECPATH)
-scanner_files = runpy.run_path(str(ROOT / 'scanner/models.py'))['release_files']()
+sys.path.insert(0, str(ROOT))
+from scanner.release import package_files as scanner_package_files
+scanner_files = scanner_package_files(ROOT, Path(workpath) / 'scanner-release')
 hiddenimports += ['pyclipper', 'onnxruntime', 'rapidocr_onnxruntime', 'cheroot.wsgi', 'cheroot.ssl.builtin']
 release_settings = runpy.run_path(str(ROOT / 'settings.py'))
 # Bundle the same validated source payload as the standalone Studio ZIP.
@@ -91,9 +104,13 @@ coll = COLLECT(
 )
 
 distribution_dir = os.path.join(DISTPATH, 'Deckadence')
-# A version check alone skips all lazy imports and native libraries.
+# The frozen scanner must work without the developer's Python or Java on PATH.
+scanner_env = os.environ.copy()
+if sys.platform == 'win32':
+    windows = Path(os.environ['SystemRoot'])
+    scanner_env['PATH'] = os.pathsep.join([str(windows / 'System32'), str(windows)])
 subprocess.run([os.path.join(distribution_dir, os.path.basename(exe.name)), '--check-scanner'],
-               cwd=distribution_dir, check=True, timeout=120)
+               cwd=distribution_dir, env=scanner_env, check=True, timeout=120)
 
 # A self-contained helper runs outside the files it replaces. In particular,
 # Windows must not load this helper from the live application's _internal.

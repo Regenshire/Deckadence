@@ -110,15 +110,17 @@ async function poll(id) {
       const img=panel.querySelector("img");
       if(result.preview){img.src=result.preview;version=result.version;delete img.dataset.still;}
       img.hidden=!result.streaming && !img.dataset.still;
-      text("feedLabel",!result.active?"Reconnecting…":result.busy?"Reading card…":result.streaming?"Live · Phone camera":"Phone connected");
+      text("feedLabel",!result.active?"Reconnecting…":latest().reading?"Reading page…":result.busy?"Reading card…":result.streaming?"Live · Phone camera":"Phone connected");
       text("phonePrompt",!result.active?"Keep the scanner open on your phone.":session.live?"Start the camera on your phone.":"Take a photo on your phone to begin.");
     }
     const event=result.event;
+    const priorAck=ack;
     if(event && event.seq>ack && !latest().paused) {
-      const blob=event.kind==="card"?await request("image",{seq:event.seq}):null;
+      const blob=["card","page"].includes(event.kind)?await request("image",{seq:event.seq}):null;
       if(id!==run) return;
       if(!latest().paused) {
-        deliver(event,blob);
+        await deliver(event,blob);
+        if(id!==run) return;
         ack=event.seq;
         if(event.kind==="undo" && paired) {
           const img=panel.querySelector("img");
@@ -137,7 +139,8 @@ async function poll(id) {
     if(result.left && !event) {
       paired=false;fail("The phone disconnected. Your scans are still here.");return;
     }
-    if(id===run) timer=setTimeout(()=>poll(id),paired?320:850);
+    // Acknowledge immediately so the phone can present the next card.
+    if(id===run) timer=setTimeout(()=>poll(id),ack!==priorAck?0:paired?130:850);
   } catch(e) {
     if(id!==run) return;
     if([403,410].includes(e.status)) {fail(e.message);return;}

@@ -158,11 +158,16 @@ class VisionReader:
         self.aliases = {}
         self.printings = defaultdict(list)
         self.grams = defaultdict(list)
+        # Reprints and both faces often repeat the same title. Normalize
+        # each distinct spelling once while building this in-memory index.
+        seen = set()
         for card in reader.index._cards:
             self.names[card.uuid] = card.name
             self.printings[card.name].append(card)
             for name in (card.name, *card.name.split(" // "), *card.aliases):
-                self.aliases.setdefault(_compact(name), name)
+                if name not in seen:
+                    self.aliases.setdefault(_compact(name), name)
+                    seen.add(name)
         for alias in self.aliases:
             for gram in _trigrams(alias):
                 self.grams[gram].append(alias)
@@ -302,6 +307,14 @@ class VisionReader:
             clues = {item["card_uuid"]: item["matches"] for item in prior if not item["conflicts"]}
             same = rank_printings(photo, self.database, same, top, support, clues, layout,
                                   self.mark_model, from_prior, self.treatment_model)
+            if (self.model and source in ("title", "title_art") and not from_prior
+                    and not layout.get("mark") and same and set(same[0]["matches"]) <= {"name"}):
+                from .fast import printing_from_title
+                # Keep the recognized title and every alternative. Only promote
+                # an edition when the face and printed details agree.
+                printing = printing_from_title(self, photo, name, top)
+                if printing:
+                    same.sort(key=lambda item: item["card_uuid"] != printing)
         preferred = same[:1] if layout.get("mark") else []
         ordered = [*preferred, *from_prior, *same, *found["candidates"], *prior]
         unique = {}

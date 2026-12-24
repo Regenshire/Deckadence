@@ -282,35 +282,44 @@
   function fromEvent(event) {
     return event.target instanceof Element ? event.target.closest(selector) : null;
   }
-  document.addEventListener("pointermove", event => {
-    if (event.pointerType === "touch" || event.buttons || reduced.matches) return;
-    const surface = fromEvent(event);
+  // A shadow tree retargets pointer events to its host. Listen inside it
+  // so movement, focus, reduced motion and reset use the same animation state.
+  const roots = new Set();
+  function track(surface, event, anchor = surface) {
     if (!surface || surface.dataset.cardEffectsInteractive === "false") return;
     const state = attach(surface);
     if (!state) return;
-    if (!state.bounds) state.bounds = surface.getBoundingClientRect();
+    if (!state.bounds) state.bounds = anchor.getBoundingClientRect();
     const bounds = state.bounds;
     if (bounds.width && bounds.height) {
       move(state, 2*(event.clientX-bounds.left)/bounds.width-1, 2*(event.clientY-bounds.top)/bounds.height-1, 1);
     }
-  }, {passive:true});
-  document.addEventListener("pointerout", event => {
-    const surface = fromEvent(event);
-    if (surface && !surface.contains(event.relatedTarget)) {
-      const state = states.get(surface);
-      if (state) { state.bounds = null; move(state, 0, 0, 0); }
-    }
-  }, {passive:true});
-  document.addEventListener("focusin", event => {
-    const surface = fromEvent(event);
-    if (surface && surface.dataset.cardEffectsInteractive !== "false") move(attach(surface), 0, 0, .4);
-  });
-  document.addEventListener("focusout", event => {
-    const state = states.get(fromEvent(event));
-    if (state) move(state, 0, 0, 0);
-  });
+  }
+  function bindInput(root) {
+    root.addEventListener("pointermove", event => {
+      const surface = fromEvent(event);
+      if (reduced.matches || (event.pointerType === "touch" ? !surface?.hasAttribute("data-touch-tilt") : event.buttons)) return;
+      track(surface, event);
+    }, {passive:true});
+    root.addEventListener("pointerout", event => {
+      const surface = fromEvent(event);
+      if (surface && !surface.contains(event.relatedTarget)) {
+        const state = states.get(surface);
+        if (state) { state.bounds = null; move(state, 0, 0, 0); }
+      }
+    }, {passive:true});
+    root.addEventListener("focusin", event => {
+      const surface = fromEvent(event);
+      if (surface && surface.dataset.cardEffectsInteractive !== "false") move(attach(surface), 0, 0, .4);
+    });
+    root.addEventListener("focusout", event => {
+      const state = states.get(fromEvent(event));
+      if (state) move(state, 0, 0, 0);
+    });
+    root.addEventListener("scroll", resetAll, {passive:true, capture:true});
+  }
   function resetAll() {
-    document.querySelectorAll(selector).forEach(surface => {
+    for (const root of roots) root.querySelectorAll(selector).forEach(surface => {
       const state = states.get(surface);
       if (state) reset(state);
     });
@@ -322,7 +331,6 @@
   document.addEventListener("visibilitychange", () => { if (document.hidden) resetAll(); });
   window.addEventListener("blur", resetAll);
   window.addEventListener("resize", resetAll, {passive:true});
-  document.addEventListener("scroll", resetAll, {passive:true, capture:true});
   reduced.addEventListener("change", resetAll);
 
   function enhance(root = document) {
@@ -363,8 +371,11 @@
     const state = attach(surface, {finish: finishFor(source)});
     reset(state);
   }
-  function start() {
-    enhance();
+  function start(root = document) {
+    if (roots.has(root)) return;
+    roots.add(root);
+    bindInput(root);
+    enhance(root);
     new MutationObserver(records => {
       for (const record of records) {
         if (record.type === "attributes") { enhance(record.target); continue; }
@@ -372,7 +383,7 @@
           if (node.nodeType === 1) enhance(node);
         }
       }
-    }).observe(document.body, {childList:true, subtree:true, attributes:true,
+    }).observe(root === document ? document.body : root, {childList:true, subtree:true, attributes:true,
       attributeFilter:["data-foil-type", "data-is-foil", "data-card-surge", "data-card-finish"]});
   }
   async function flip(image, changeFace) {
@@ -410,7 +421,7 @@
       }
     }
   }
-  window.DeckadenceCardEffects = {attach, enhance, applyMetadata, copyToZoom, flip, reset:resetAll, setSpotFoil, setGloss, setPrintedEffects, setArtEdit, setInteractive};
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start, {once:true});
+  window.DeckadenceCardEffects = {attach, enhance, watch:start, track, applyMetadata, copyToZoom, flip, reset:resetAll, setSpotFoil, setGloss, setPrintedEffects, setArtEdit, setInteractive};
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => start(), {once:true});
   else start();
 })();

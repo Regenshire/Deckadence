@@ -157,6 +157,8 @@ def train(data, labels, val, output, epochs, batch, kinds=KINDS, windows=WINDOWS
     tmp=output.with_suffix(".tmp.npz")
     np.savez(tmp,**weights)
     os.replace(tmp,output)
+    from .models import record_training
+    record_training(output)
     print("Saved",output)
 
 

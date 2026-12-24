@@ -4,7 +4,9 @@ import sqlite3
 
 from flask import Blueprint, g, jsonify, render_template, request, send_file
 
-from db import catalogue
+from contextlib import closing
+from db import catalogue, collection_helper, price_history
+from db.card_treatments import FOILS, TREATMENTS
 from db.database import (isolation_operation, most_recent_printings_by_name,
                          resolve_most_recent_chaos_card_printing_for_import_item)
 
@@ -47,6 +49,8 @@ def register_catalogue_routes(app, services):
     def index():
         config = services["get_request_config"]()
         return render_template("card_catalogue.html",
+                               catalogue_treatments=list(TREATMENTS.items()),
+                               scanner_sound_enabled=str(config.get("sound_enabled", "1")).strip() == "1",
                                print_export_defaults=services["get_print_export_defaults_from_config"](config))
 
     @bp.get("/artwork")
@@ -64,6 +68,27 @@ def register_catalogue_routes(app, services):
         if not isinstance(data, dict):
             raise ValueError("Check the selected cards.")
         return data
+
+    @bp.post("/price-history")
+    def history():
+        with closing(catalogue.get_db_connection()) as db:
+            db.execute("BEGIN")
+            records = price_history.read(db, body())
+        return jsonify(ok=True, records=records)
+
+    @bp.get("/collection-helper/sets")
+    def helper_sets():
+        return jsonify(ok=True, sets=collection_helper.set_choices(), foils=FOILS)
+
+    @bp.post("/collection-helper")
+    def helper_printings():
+        return jsonify(ok=True, cards=collection_helper.printings(body().get("sets")))
+
+    @bp.post("/collection-helper/pdf")
+    def helper_pdf():
+        from ui.collection_checklist import build_checklist
+        pdf = build_checklist(body(), services)
+        return services["build_inline_pdf_response"](pdf, "Deckadence Collection Helper.pdf")
 
     @bp.post("/match-printings")
     def match_printings():

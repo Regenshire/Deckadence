@@ -26,6 +26,15 @@ button.primary,a.primary{background:#3169d2;color:white;border-color:#5184de}
 #login .note{font-size:13px;margin:20px 0;color:#9facc0}
 #login #loginError{color:var(--gold);margin:10px 0}
 #session,#workspace {display:flex;flex-direction:column;flex:1;gap:9px;min-height:0}
+#phoneCount{display:grid;gap:2px;text-align:right}
+#phoneBatchValue{color:var(--green);font-weight:650;font-size:12px}
+#phoneEach{font-size:14px}
+#phoneEach.wish-price[data-tier],#phoneWishValue{color:#ff818b}
+#phoneWishValue{font-size:12px;font-weight:650}
+#phoneCount span:empty{display:none}
+#phoneEach[data-tier="1"]{color:var(--green)}
+#phoneEach[data-tier="2"]{color:#ffcb6b}
+#phoneEach[data-tier="3"]{color:#c5a6ff}
 #strip{font-size:13px;padding:0 4px 3px}
 #connection{color:var(--green);display:inline-flex;align-items:center;gap:7px}
 #connection:before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
@@ -123,3 +132,42 @@ button.primary,a.primary{background:#3169d2;color:white;border-color:#5184de}
 #searchInfo,#matches span{font-size:13px;color:#abbbd3}
 #matches button{padding:11px 5px;display:grid;gap:3px;text-align:left;justify-content:start;border-radius:0;width:100%;border:0;border-top:1px solid #354055;background:none;font-weight:400}
 @media(max-height:700px) {#summary .foot span{display:none} #summary .foot{justify-content:flex-end} }
+
+#session .scan-modes { align-self:center;max-width:100% }
+#session .scan-modes button { min-height:35px }
+#session .scan-modes i { display:none }
+
+/* Keep the video crop steady as results and prices arrive below it. */
+@media(orientation:portrait) {
+  #session:has(.binder-view) #stage { flex:0 0 clamp(270px,46svh,690px) }
+  #session:has(.binder-view) #workspace { flex:none }
+  #session:has(.binder-view) #photoMode { flex:0 0 clamp(225px,35svh,440px) }
+}
+#session .binder-view #cue { display:none }
+#phonePockets { margin-top:6px }
+.phone-slots { display:flex;overflow:auto;gap:4px;padding:2px;scrollbar-width:thin }
+.phone-slots button { flex:1 0 31px;padding:0;min-height:36px;font-size:13px;border-radius:7px }
+.phone-slots [data-state=ready] { color:var(--green) }
+.phone-slots [data-state=duplicate],.phone-slots [data-state=review] { color:var(--gold) }
+.phone-slots [aria-pressed=true] { border-color:currentColor;background:#263d5f }
+#phonePockets .once { display:flex;width:100%;justify-content:space-between;min-height:36px }
+#phonePockets .copy { color:var(--gold);min-height:32px }
+#summary:has(#phonePockets:not([hidden])) #result { min-height:78px;padding-block:8px }
+@media(max-width:360px) {
+  #session .scan-modes button.plain { font-size:12px;padding-inline:6px }
+
+}
+@media(orientation:landscape) and (max-height:640px) {
+  #session .scan-modes { position:absolute;top:5px;left:50%;transform:translateX(-50%) }
+  #session:has(.binder-view) #summary { overflow:auto;max-height:100%;min-width:0 }
+}
+.binder-view .pockets span { pointer-events:auto;cursor:pointer }
+#session .binder-view .overlay { inset:6px 6px auto }
+#session .binder-view .overlay .glass { min-height:33px;padding-inline:8px }
+#session .binder-view #source .cut { display:none }
+#session .binder-view #magnification { right:6px;width:33px }
+#session .binder-view .pockets b { top:25%;left:3px }
+#session .binder-view .pockets [data-state=duplicate]:after { max-width:90%;font-size:10px }
+@media(orientation:portrait) {
+  #phonePockets .phone-slots { position:relative }
+}

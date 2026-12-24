@@ -515,11 +515,25 @@ def validate_preview_isolation(pack):
             if token != expected:
                 raise RuntimeError("Image isolation changed since this preview was generated. Generate a new preview.")
 
+def catalogue_scope_uses_original(connection, scope_id):
+    """Also handle print/export jobs which carry a scope but no entry ID."""
+    if not scope_id or scope_id == "global":
+        return False
+    # The shared image services can run before the optional catalogue schema exists.
+    if not table_exists_with_cursor(connection.cursor(), "catalogue_entries"):
+        return False
+    return connection.execute(
+        "SELECT 1 FROM catalogue_entries WHERE alternate_image_scope_id=? AND status<>1",
+        (scope_id,),
+    ).fetchone() is not None
+
+
 @dataclass(frozen=True)
 class AlternateImageContext:
     """An explicit alternate-image namespace; None means the global library."""
 
     scope_id: Optional[str] = None
+    original_only: bool = False
 
     def __post_init__(self):
         if self.scope_id is None:
@@ -621,8 +635,14 @@ class AlternateImageRepository:
         )
 
 
+    @property
+    def original_only(self):
+        return self.context.original_only or catalogue_scope_uses_original(
+            self.connection, self.context.scope_id
+        )
+
     def find_enabled(self, card_row, face_kind="single"):
-        if not card_row:
+        if not card_row or self.context.original_only:
             return None
 
         card = dict(card_row)
@@ -640,7 +660,7 @@ class AlternateImageRepository:
         if not card_uuid:
             return None
 
-        return self.connection.execute(
+        source = self.connection.execute(
             f"""
             SELECT *
             FROM {self._table}
@@ -659,10 +679,12 @@ class AlternateImageRepository:
                 normalized_face,
             ),
         ).fetchone()
+        # Leave saved proxy artwork intact across a status change or Undo.
+        return None if source is not None and self.original_only else source
 
     def list_for_card(self, card_uuid):
         clean_card_uuid = (card_uuid or "").strip()
-        if not clean_card_uuid:
+        if not clean_card_uuid or self.original_only:
             return []
 
         return self.connection.execute(
@@ -678,6 +700,8 @@ class AlternateImageRepository:
 
     def enabled_card_uuids(self, card_uuids, *, remove_bleed_only=False):
         """Batch state for indicators, including printing and back-face sources."""
+        if self.original_only:
+            return set()
         identifiers = sorted({str(value).strip() for value in card_uuids if value})
         enabled = set()
         for offset in range(0, len(identifiers), 400):
@@ -2455,6 +2479,12 @@ def delete_custom_draft_set(set_code):
 
         deleted = cursor.rowcount
 
+        if deleted and cursor.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='catalogue_reservations'").fetchone():
+            cursor.execute("DELETE FROM catalogue_reservations WHERE set_code = ?", (clean_set_code,))
+            if cursor.rowcount:
+                cursor.execute("UPDATE catalogue_state SET revision=revision+1")
+
         cursor.execute(
             """
             DELETE FROM sets
@@ -4103,11 +4133,21 @@ def catalogue_printing_condition(status):
         FROM catalogue_entries e
         WHERE e.removed = 0 AND e.status IN ({codes})
           AND e.binder NOT IN (
-              SELECT b.key FROM catalogue_state cs, json_each(cs.binders) b
-              WHERE cs.singleton = 1 AND json_extract(b.value, '$.includeInUpgrades') = 0
+              WITH RECURSIVE folders(id, parent, included) AS (
+                  SELECT b.key, json_extract(b.value, '$.parent'),
+                         json_extract(b.value, '$.includeInUpgrades')
+                  FROM catalogue_state cs, json_each(cs.binders) b WHERE cs.singleton = 1
+              ), excluded(id) AS (
+                  SELECT id FROM folders WHERE included = 0
+                  UNION
+                  SELECT f.id FROM folders f JOIN excluded x ON f.parent = x.id
+              )
+              SELECT id FROM excluded
           )
           AND e.quantity > COALESCE((
               SELECT SUM(a.quantity) FROM catalogue_assignments a WHERE a.entry_id = e.entry_id
+          ), 0) + COALESCE((
+              SELECT SUM(r.quantity) FROM catalogue_reservations r WHERE r.entry_id = e.entry_id
           ), 0)
     )"""
 

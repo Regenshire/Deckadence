@@ -88,6 +88,7 @@ from flask import Flask, Response, flash, g, jsonify, redirect, render_template,
 from paths import (
     ALL_PRINTINGS_GZ_PATH,
     ALL_PRINTINGS_PATH,
+    DATABASE_PATH,
     ALTERNATE_SOURCE_DIR,
     ATOMIC_CARDS_PATH,
     BUNDLE_BASE_DIR,
@@ -13167,6 +13168,13 @@ def repair_isolated_packs_command(apply_changes):
     click.echo(json.dumps(repair_legacy_isolated_packs(apply=apply_changes), indent=2))
 
 def get_requested_image_context():
+    # Search and scanning identify a printing before a catalogue entry exists.
+    if request.endpoint == "catalogue_scanner.thumbnail" or (
+        request.endpoint in {"chaos_card_image", "chaos_card_image_preview"}
+        and request.args.get("original_art") == "1"
+        and not request.args.get("image_owner_kind")
+    ):
+        return AlternateImageContext(original_only=True)
     if request.args.get("image_owner_kind"):
         return AlternateImageEditor.from_request().context()
 
@@ -13383,6 +13391,8 @@ class AlternateImageEditor:
             AlternateImageRepository.for_owner(conn, self.owner_kind, self.owner_id)
             if self.owner_kind else AlternateImageRepository(conn)
         )
+        if writing and repository.original_only:
+            raise ValueError("Alternate artwork is available for proxies only in the Card Catalogue.")
         token = repository.context.scope_id or "global"
         if writing and self.owner_kind and self.expected_scope is None:
             raise RuntimeError("Reload Alternate Image Settings before saving.")
@@ -19779,6 +19789,7 @@ def run_image_download_job(force_redownload=False):
 
 def run_refresh_job(force_download=False):
     try:
+        previous_printings = scanner_updater.before_refresh(DATABASE_PATH)
         set_refresh_status(
             is_running=True,
             stage="Starting",
@@ -20015,6 +20026,7 @@ def run_refresh_job(force_download=False):
             set_import_metadata("source_last_updated", download_result["remote_timestamp"])
 
         set_import_metadata("home_setup_pending", "0")
+        scanner_updater.after_refresh(DATABASE_PATH, previous_printings)
         set_refresh_status(
             is_running=False,
             stage="Complete",
@@ -20029,6 +20041,7 @@ def run_refresh_job(force_download=False):
             source_last_updated=download_result.get("remote_timestamp", ""),
         )
     except Exception as exc:
+        scanner_updater.refreshing = False
         previous_status = get_refresh_status_copy()
 
         failed_stage = (
@@ -33075,7 +33088,7 @@ def chaos_card_image(card_uuid):
         card_row,
         page_kind,
         image_url,
-        image_context=get_requested_image_context(),
+        image_context=image_context,
     )
 
     if image_source.get("source_type") in {
@@ -33148,7 +33161,7 @@ def chaos_card_image_preview(card_uuid):
         card_row,
         page_kind,
         image_url,
-        image_context=get_requested_image_context(),
+        image_context=image_context,
     )
 
     if image_source.get("source_type") in {
@@ -40200,6 +40213,7 @@ def sets():
     )
 
 # *** APP STARTUP - Start the Server and Open the Browser ***
+from scanner.updates import updater as scanner_updater
 from ui.catalogue import register_catalogue_routes
 from db.catalogue import ensure_schema as ensure_catalogue_schema
 register_catalogue_routes(app, globals())
@@ -40228,6 +40242,7 @@ def lifecycle_background_activity():
 
 
 app.extensions.setdefault("update_activity_checks", []).append(lifecycle_background_activity)
+app.extensions["update_activity_checks"].append(scanner_updater.busy)
 secret_lair_sync.admission = application_update_jobs.condition
 secret_lair_sync.can_start = lambda: (
     application_update_jobs.lifecycle_state == "running"

@@ -8,32 +8,41 @@
   #catalogue { width:100%; min-width:0; display:block }
   #catalogue:has(template) { min-height:560px }
   @media(min-width:761px) { #catalogueCardContextMenu { width:264px } }
-  #catalogueAddFields:not([hidden]) { display:grid; grid-template-columns:1.15fr .75fr 1fr 1.5fr 2fr; gap:10px; margin-top:10px }
+  #catalogueAddFields:not([hidden]) { display:grid; grid-template-columns:1.1fr .75fr 1fr 1.45fr 1.4fr 1.7fr; gap:10px; margin-top:10px }
   #catalogueAddFields label { display:grid; gap:4px; font-size:12px; font-weight:600; min-width:0 }
   #catalogueAddFields .custom-draft-filter-input { width:100%; min-width:0; height:36px; padding:6px 10px; font-size:14px; font-weight:400; box-sizing:border-box }
   #catalogueAddFields select:disabled { opacity:.55 }
   @media(max-width:720px) {
     #catalogueAddFields:not([hidden]) { grid-template-columns:1.3fr .9fr 1.1fr; gap:6px }
-    #catalogueAddFields label:last-child { grid-column:span 2 }
+  }
+  @media(max-width:540px) {
+    #catalogueAddFields:not([hidden]) { grid-template-columns:repeat(2,minmax(0,1fr)) }
   }
 </style>
 {% endblock %}
 {% block content %}
-<div id="catalogue" data-url="{{ url_for('catalogue.index') }}"
+<div id="catalogue" data-treatments="{{ catalogue_treatments|tojson|forceescape }}"
+     data-url="{{ url_for('catalogue.index') }}"
      data-search="{{ url_for('card_library_search') }}"
      data-print="{{ url_for('catalogue.print_cards') }}"
      data-upscale="{{ url_for('chaos_card_upscale_control',card_uuid='__CARD__') }}">
 <template shadowrootmode="open">
 <link rel="stylesheet" href="{{ url_for('static',filename='vendor/fontawesome/css/all.min.css') }}">
 <link rel="stylesheet" href="{{ url_for('static',filename='commander/studio.css',v='analysis-1') }}">
-<link rel="stylesheet" href="{{ url_for('static',filename='css/card_collection.css',v='4') }}">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/card_views.css') }}">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/card_effects.css',v='catalogue-1') }}">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/card_collection.css',v='collection-helper-1') }}">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/catalogue_history.css',v='1') }}">
 <div id="shell" inert>
 <main>
   <div class="intro">
     <h1>Card Catalogue</h1>
     <div class="topbuttons">
       <button class="plain" id="undo" data-do="undo" hidden><i class="fa-solid fa-rotate-left"></i> Undo</button>
-      <button data-do="export" title="Export current results as CSV"><i class="fa-solid fa-download"></i> <span>Export</span></button>
+      <button data-do="collectionHelper" aria-label="Collection Helper" aria-haspopup="dialog" title="Collection Helper">
+        <svg width="19" height="19" aria-hidden="true" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 27H6a2 2 0 0 1-2-2V7c0-1.1.9-2 2-2h13a2 2 0 0 1 2 2v4M9 1.8h14a2 2 0 0 1 2 2V10"/><circle cx="20" cy="20" r="6.8"/><path d="m25 25 5 5M9.5 10v5m-2.5-2.5h5"/></svg> <span>Collection Helper</span>
+      </button>
+      <button data-do="export" title="Export cards"><i class="fa-solid fa-download"></i> <span>Export</span></button>
       <button data-do="scan" title="Scan cards with your camera"><i class="fa-solid fa-camera"></i> Scan cards <span id="pendingScans" hidden></span></button>
       {% if request.host.split(':')[0] in ['localhost','127.0.0.1'] %}<button data-do="phone-scan" id="pairFromCatalogue" title="Scan with a phone camera"><i class="fa-solid fa-mobile-screen-button"></i> Phone</button>{% endif %}
       <button data-do="add" class="primary"><i class="fa-solid fa-plus"></i> Add cards</button>
@@ -62,6 +71,7 @@
         </section>
         <div id="chips"></div>
         <div id="context"></div>
+        <template id="cardSizes">{% include "_card_size_options.html" %}</template>
       </div>
       <div id="scroll"><div id="results">Loading catalogue…</div></div>
       <footer id="pager"></footer>
@@ -72,11 +82,13 @@
 </div>
 <div id="hover" hidden></div>
 <dialog id="popup" aria-labelledby="modalTitle"></dialog>
+<dialog id="dc-history" aria-labelledby="history-title"></dialog>
 <dialog id="zoom" aria-label="Card preview"></dialog>
 <div id="notice" role="status" hidden></div>
 <div class="sr" id="updates" aria-live="polite"></div>
 </template>
 </div>
+{% include "_collection_helper.html" %}
 {% include "_catalogue_scanner.html" %}
 <div id="catalogueCardContextMenu" class="imomir-card-context-menu hidden" aria-hidden="true">
   {% macro action(key, label) -%}
@@ -96,6 +108,9 @@
   {% if global_card_upscaling_control_enabled %}{{ action("upscale", "Upscale Image") }}{% endif %}
   <div class="imomir-card-context-menu-divider"></div>
   {{ action("assign", "Assign to Deck") }}
+  {{ action("assignSet", "Assign to Set") }}
+  {{ action("hold", "Mark Unavailable") }}
+  {{ action("restore", "Make Available") }}
   {{ action("acquire", "Mark Owned") }}
   {{ action("split", "Split Copies") }}
   {{ action("printCard", "Print Card") }}
@@ -113,16 +128,19 @@
 <script src="{{ url_for('static',filename='js/alternate_image_modal.js',v='card-back-picker-1') }}"></script>
 <script src="{{ url_for('static',filename='js/custom_draft_search_phrases.js') }}"></script>
 <script src="{{ url_for('static',filename='js/custom_card_modal.js',v='2') }}"></script>
-<script src="{{ url_for('static',filename='js/card_search_modal.js',v='catalogue-filter-1') }}"></script>
+<script src="{{ url_for('static',filename='js/card_search_modal.js',v='catalogue-filter-2') }}"></script>
 <script src="{{ url_for('static',filename='js/print_export_modal.js',v='print-tuning-1') }}"></script>
 {% if global_card_upscaling_control_enabled %}
 <script src="{{ url_for('static',filename='js/image_compare.js',v='legal-1') }}"></script>
 {% endif %}
 <script src="{{ url_for('static',filename='commander/reports.js') }}"></script>
 <script src="{{ url_for('static',filename='js/card_sorting.js') }}"></script>
-<script src="{{ url_for('static',filename='js/catalogue_inventory.js',v='2') }}"></script>
-{% for script in ['lens','camera','phone_host','scanner'] %}
-<script src="{{ url_for('static',filename='scanner/' ~ script ~ '.js',v='6') }}"></script>
+<script src="{{ url_for('static',filename='js/catalogue_inventory.js',v='catalogue-treatment-1') }}"></script>
+<script src="{{ url_for('static',filename='js/catalogue_prices.js',v='3') }}"></script>
+{% for script in ['lens','camera','phone_host','sounds','binder','scanner'] %}
+<script src="{{ url_for('static',filename='scanner/' ~ script ~ '.js',v='scan-binder-3') }}"></script>
 {% endfor %}
-<script src="{{ url_for('static',filename='js/card_collection.js',v='scan-2') }}"></script>
+<script src="{{ url_for('static',filename='js/collection_helper.js',v='catalogue-treatment-1') }}"></script>
+<script src="{{ url_for('static',filename='js/catalogue_history.js',v='1') }}"></script>
+<script src="{{ url_for('static',filename='js/card_collection.js',v='catalogue-history-1') }}"></script>
 {% endblock %}

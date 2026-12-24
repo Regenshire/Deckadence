@@ -1,7 +1,8 @@
-<div id="catalogueScanner" data-url="{{ url_for('catalogue.index') }}/scanner">
+<div id="catalogueScanner" data-url="{{ url_for('catalogue.index') }}/scanner"
+     data-sound="{{ '1' if scanner_sound_enabled else '0' }}">
 <template shadowrootmode="open">
 {% for sheet in ['vendor/fontawesome/css/all.min.css','commander/studio.css','css/card_collection.css','scanner/scanner.css'] %}
-<link rel="stylesheet" href="{{ url_for('static',filename=sheet,v='scan-6') }}">
+<link rel="stylesheet" href="{{ url_for('static',filename=sheet,v='scan-finish-1') }}">
 {% endfor %}
 <dialog id="popup" data-mode="scan" aria-labelledby="modalTitle">
   <header class="modalhead">
@@ -12,6 +13,7 @@
       </svg>Scan cards
     </h2>
     <button type="button" class="plain" id="usePhone" data-act="phone" aria-label="Connect a phone camera" title="Connect a phone camera"><i class="fa-solid fa-mobile-screen-button"></i><span>Phone</span></button>
+    {% include "_scanner_modes.html" %}
     <button id="destination" data-act="settings" class="plain" title="Destination for new scans"></button>
     <div class="tools">
       <button class="plain" data-act="settings" aria-label="Scan settings" title="Scan settings"><i class="fa-solid fa-sliders"></i><span>Settings</span></button>
@@ -23,6 +25,15 @@
     {% include "_scanner_camera.html" %}
     <aside id="batch" aria-label="Scanned cards">
       <section id="scanStatus" aria-live="polite" aria-atomic="true"></section>
+      <section id="binderResults" aria-label="Binder scan results" hidden>
+        <div class="page-tabs">
+          <button type="button" id="pageTab" class="plain" aria-pressed="true">This page</button>
+          <button type="button" id="batchTab" class="plain" aria-pressed="false">Batch</button>
+          <select id="pagePicker" aria-label="View scanned page" hidden></select>
+        </div>
+        <div id="pageEntries" class="entries"></div>
+        <button id="uniquePrinting" type="button" class="plain" role="switch" aria-checked="true">Count each printing once<span class="switch-track"></span></button>
+      </section>
       <section id="last" aria-label="Last capture"></section>
       <section id="history">
         <div class="history-title">
@@ -36,6 +47,10 @@
   <footer class="modalfoot">
     <div id="counts" aria-live="polite"></div>
     <button id="review" data-act="review"></button>
+    <div class="batch-values">
+      <div id="batchValue" hidden>Batch value<b></b></div>
+      <div id="wishValue" hidden>Wish list<b></b></div>
+    </div>
     <button id="finish" class="primary" data-act="finish">Finish batch <i class="fa-solid fa-arrow-right"></i></button>
   </footer>
   <div id="toast" role="status" hidden></div>

@@ -1,6 +1,7 @@
 """Local browser camera processing. The catalogue owns entry creation and Undo."""
 from functools import lru_cache
 from io import BytesIO
+from pathlib import Path
 from threading import Lock
 from time import monotonic
 
@@ -10,7 +11,9 @@ from PIL import Image
 
 from .camera import CardDetector, HEIGHT, WIDTH, View, _order, _quality, rectify, signature
 from .tracking import CaptureTracker
-from .models import ARTWORK, model_path
+from .finish import camera_finish
+from .models import ARTWORK, TITLES, model_path
+from .references import combined
 
 sessions = {}
 camera_lock, reader_lock = Lock(), Lock()
@@ -42,8 +45,8 @@ class MatDetector(CardDetector):
     def art_present(crop):
         # The fast visual encoder is independent of the slower text reader.
         # An uncertain border may still have a distinctive illustration.
-        from .visual import load_model
-        model = load_model(model_path(ARTWORK))
+        from paths import DATABASE_PATH
+        model = combined(Path(DATABASE_PATH), ARTWORK)
         if model is None:
             return False
         views = [crop, crop[14:-14,10:-10], crop[28:-28,20:-20]]
@@ -127,10 +130,12 @@ def _include_printed_edges(frame, corners):
     return corners
 
 
-def full_detail(frame, corners):
+def full_detail(frame, corners, *, limit=None):
     # Preserve the pixels the sensor supplied. Only OCR needs a 672 by 936 input.
     edges = np.linalg.norm(corners - np.roll(corners, 1, axis=0), axis=1)
     h = max(128, round(float(max(edges[0], edges[2]))))
+    if limit:
+        h = min(h,limit)
     w = round(h * WIDTH / HEIGHT)
     target = np.float32([[0, 0], [w-1, 0], [w-1, h-1], [0, h-1]])
     return cv.warpPerspective(frame, cv.getPerspectiveTransform(corners, target),
@@ -197,14 +202,38 @@ def vision_reader(database):
     return VisionReader(reader(database), model_path(ARTWORK), database)
 
 
+def invalidate():
+    """The next request reopens printing metadata, symbols and visual references."""
+    with reader_lock:
+        vision_reader.cache_clear()
+        reader.cache_clear()
+        combined.cache_clear()
+
+
+def current_vision(database):
+    engine = vision_reader(database)
+    engine.model = combined(Path(database), ARTWORK)
+    engine.title_model = combined(Path(database), TITLES)
+    return engine
+
+
 def prepare(database):
     with reader_lock:
-        engine = vision_reader(database)
+        engine = current_vision(database)
         return {"illustrations":len(engine.model.ids) if engine.model else 0,
                 "titles":len(engine.title_model.ids) if engine.title_model else 0}
 
 
 def _card_in_guide(frame, outline=None):
+    points = _guide_points(frame)
+    if points is None:
+        return None
+    if outline is not None:
+        outline[:] = points / np.float32(frame.shape[:2][::-1])
+    return full_detail(frame, points)
+
+
+def _guide_points(frame):
     """Find a smaller card within an uncalibrated manual guide, without requiring four corners."""
     h, w = frame.shape[:2]
     scale = min(1., 650/max(h, w))
@@ -250,10 +279,7 @@ def _card_in_guide(frame, outline=None):
         clearance = -round(min(cols, rows)*.015) if tilted else 2
         if np.any(points < clearance) or np.any(points >= (cols-clearance,rows-clearance)):
             continue
-        points /= scale
-        if outline is not None:
-            outline[:] = points / (w,h)
-        return full_detail(frame, points)
+        return points / scale
     return None
 
 
@@ -293,21 +319,36 @@ def review_regions(outline, result):
 
 def identify(database, crop, *, include_appearance=False):
     outline = np.float32([[0,0],[1,0],[1,1],[0,1]])
-    framed = _card_in_guide(crop, outline) if min(crop.shape[:2]) >= 160 else None
+    framed = _guide_points(crop) if min(crop.shape[:2]) >= 160 else None
     if framed is not None:
-        crop = framed
-    native = crop
-    if crop.shape != (HEIGHT, WIDTH, 3):
-        crop = cv.resize(crop, (WIDTH, HEIGHT), interpolation=(
-            cv.INTER_AREA if crop.shape[0] >= HEIGHT else cv.INTER_CUBIC))
-    # Serial OCR on a separate request. New frames do not wait for the reader.
+        outline[:] = framed / np.float32(crop.shape[:2][::-1])
+    from .fast import recognize, texture_count
+    detail = texture_count(crop)
+    if detail < 40:
+        return dict(status="unresolved", reason="no_card_detail", candidates=[],
+                    candidate_count=0, evidence="empty", regions={})
     with reader_lock:
-        original = reader(database).identify(crop)
-        vision = vision_reader(database)
-        result = vision.review(native, original)
-        if include_appearance and vision.model:
+        vision = current_vision(database)
+        quick = recognize(vision,crop,outline,framed is not None)
+        if quick:
+            result, points, upright = quick
+            outline[:] = points / np.float32(crop.shape[:2][::-1])
+        else:
+            # Only the fallback needs to warp the full native resolution.
+            native = full_detail(crop, framed) if framed is not None else crop
+            scaled = cv.resize(native, (WIDTH, HEIGHT), interpolation=(
+                cv.INTER_AREA if native.shape[0] >= HEIGHT else cv.INTER_CUBIC))
+            original = vision.reader.identify(scaled)
+            result = vision.review(native, original)
+            # A featureless hand or stand can resemble one small patch of art.
+            # Still allow names supported by printing details or the title.
+            if result.get("evidence") == "art" and detail < 100:
+                return dict(status="unresolved", reason="no_card_detail", candidates=[],
+                            candidate_count=0, evidence="empty", regions={})
             upright = native[::-1,::-1] if result.get("rotation")==180 else native
+        if include_appearance and vision.model:
             result["appearance"] = vision.model.appearance(upright)
+    camera_finish(result, upright)
     result["regions"] = review_regions(outline, result)
     return result
 

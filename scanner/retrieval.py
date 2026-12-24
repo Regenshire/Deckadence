@@ -109,6 +109,7 @@ class _Printing:
     finishes: tuple[str, ...] = ()
     aliases: tuple[str, ...] = ()
     border: str = ""
+    frame: str = ""
 
     def codes(self):
         return (self.code, self.original_code, self.alternate_code)
@@ -123,11 +124,12 @@ def _printings(db):
     columns = {row[1] for row in db.execute("PRAGMA table_info(chaos_cards)")}
     promo = "c.promo_types_json" if "promo_types_json" in columns else "NULL"
     border = "c.border_color" if "border_color" in columns else "NULL"
+    frame = "c.frame_version" if "frame_version" in columns else "NULL"
     # Project only the small metadata fields. Do not load face JSON or image columns.
     return db.execute(f"""
         SELECT c.card_uuid, c.card_name, c.set_code, c.collector_number,
                c.face_name, c.front_face_name, c.back_face_name,
-               c.scryfall_id, c.layout, c.type_line, {extra}, {promo}, {border}
+               c.scryfall_id, c.layout, c.type_line, {extra}, {promo}, {border}, {frame}
         FROM chaos_cards c {join}
         ORDER BY c.set_code COLLATE NOCASE, c.collector_number COLLATE NOCASE
     """)
@@ -185,13 +187,17 @@ class PrintingIndex:
         self._by_pair = defaultdict(list)
         self._grams = defaultdict(lambda: array("I"))
         seen = {}
+        # Shared codes and numbers repeat across the entire printing list.
+        # Release these normalization caches after the index is built.
         clean = lru_cache(maxsize=65536)(_title)
+        set_code = lru_cache(maxsize=2048)(_code)
+        normalize_number = lru_cache(maxsize=4096)(_number)
         digital = lru_cache(maxsize=64)(_digital)
         for row in _printings(db):
-            uid, name, code, number, face, front, back, sid, layout, types, games, alt, promo, border = row
+            uid, name, code, number, face, front, back, sid, layout, types, games, alt, promo, border, frame = row
             if digital(games) or not uid or not name:
                 continue
-            code, number = _code(code), _number(number)
+            code, number = set_code(code), normalize_number(number)
             finishes, aliases = extras.get(sid, ((), ()))
             if layout == "normal" and ("1993" <= years.get(code, "") <= "1998" or sid in artists):
                 for printed in (name, *aliases):
@@ -210,11 +216,11 @@ class PrintingIndex:
                 source, source_number = original.groups() if original else ("", "")
                 token = "token" in (layout or "") or "Token" in (types or "").split(" — ")[0].split()
                 card = _Printing(uid, name, code, number, layout or "", token,
-                                 source, source_number, _code(alt) if _code(alt) != code else "",
+                                 source, source_number, set_code(alt) if set_code(alt) != code else "",
                                  '"planeswalkerstamped"' in (promo or ""),
                                  years.get(code, "") if '"datestamped"' in (promo or "") else "",
                                  finishes, aliases, "black" if border == "black" else
-                                 "white" if border == "white" else "")
+                                 "white" if border == "white" else "", frame or "")
                 if idx is None:
                     idx = seen[key] = len(self._cards)
                     self._cards.append(card)

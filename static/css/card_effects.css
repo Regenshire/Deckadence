@@ -52,6 +52,20 @@ img:is(.card-image, .card-zoom-image, .card-search-preview-image,
   background-position: var(--card-shift) var(--card-my);
   mix-blend-mode: color-dodge;
 }
+/* Foil product and inventory backgrounds. */
+:is(.sim-product-foil.card-effects .card-effect-rainbow, .foil-background.card-effect-rainbow) { opacity: .24; animation: sim-product-shimmer 9s ease-in-out infinite alternate; }
+.sim-product-sparkles {
+  position: absolute; inset: 0; pointer-events: none; z-index: 3;
+  background: radial-gradient(circle, #fff 0 1px, transparent 2px) 13px 9px / 109px 67px,
+              radial-gradient(ellipse 1px 4px, #f1e7ff 80%, transparent) 36px 31px / 173px 79px,
+              radial-gradient(ellipse 4px 1px, #f1e7ff 80%, transparent) 36px 31px / 173px 79px;
+  opacity: .55; animation: sim-product-sparkle 4s ease-in-out infinite alternate;
+}
+@keyframes sim-product-shimmer { from { background-position: 15% 40%; } to { background-position: 85% 60%; } }
+@keyframes sim-product-sparkle { from { opacity: .25; } to { opacity: .8; } }
+@media (prefers-reduced-motion: reduce) {
+  :is(.sim-product-foil.card-effects .card-effect-rainbow, .foil-background.card-effect-rainbow), .sim-product-sparkles { animation: none; }
+}
 .card-effect-surge {
   mix-blend-mode: hard-light;
   filter: saturate(1.65) contrast(1.25) brightness(1.05) hue-rotate(var(--card-hue));

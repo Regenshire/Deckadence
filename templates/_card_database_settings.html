@@ -38,6 +38,47 @@
             <details><summary>Source details</summary><dl class="database-source-details"><dt>Primary provider</dt><dd>MTGJSON</dd><dt>Primary source file</dt><dd>AtomicCards.json</dd><dt>Supporting data</dt><dd>MTGJSON sets, printings, booster data and prices; Scryfall printings, tokens and set icons.</dd><dt>Downloaded source date</dt><dd id="importSourceLastUpdated">{{ import_metadata.get('source_last_updated') or 'Not downloaded' }}</dd><dt>Source URL</dt><dd id="importSourceUrl">{{ import_metadata.get('source_url') or 'https://mtgjson.com/api/v5/AtomicCards.json' }}</dd></dl></details>
             <details id="databaseRefreshActivity"><summary>Refresh activity</summary><div class="database-activity-body"><strong id="refreshStage">{{ refresh_status.get('stage', 'Idle') }}</strong><p id="refreshActivityMessage">{{ refresh_status.get('message', '') }}</p><p id="refreshTiming"></p><pre id="refreshDetailLines">{{ refresh_status.get('detail_lines', []) | join('\n') }}</pre><p id="refreshActivityEmpty" {% if refresh_status.get('detail_lines') %}hidden{% endif %}>No detailed refresh activity yet.</p></div></details>
         </div>
+        {% if request.host.split(':')[0] in ['127.0.0.1', 'localhost'] or request.host.startswith('[::1]') %}
+        <section id="scannerDatabase" aria-labelledby="scannerDatabaseTitle">
+            <div class="scanner-db-heading">
+                <h3 id="scannerDatabaseTitle"><i class="fa-solid fa-expand" aria-hidden="true"></i> Scanner database</h3>
+                <span id="scannerReadiness" class="database-status-badge">Checking…</span>
+            </div>
+            <div class="database-summary">
+                <div class="database-stats">
+                    <div class="database-stat"><span>Artwork</span><strong id="scannerArtwork">—</strong></div>
+                    <div class="database-stat"><span>Titles</span><strong id="scannerTitles">—</strong></div>
+                    <div class="database-last-refreshed">Last updated <span id="scannerUpdated">—</span></div>
+                </div>
+                <div class="database-health">
+                    <p id="scannerAvailable"></p>
+                    <p id="scannerProgress" role="status" aria-live="polite"></p>
+                    <progress id="scannerProgressBar" aria-label="Scanner database update" hidden></progress>
+                    <p class="database-error" id="scannerDatabaseError" role="alert" hidden></p>
+                    <div class="database-actions">
+                        <button type="button" class="action-button" id="scannerUpdate" disabled>Update scanner database</button>
+                        <button type="button" class="action-button secondary-button" id="scannerRebuild" disabled>Rebuild index</button>
+                        <button type="button" class="action-button secondary-button" id="scannerCancel" hidden>Stop update</button>
+                    </div>
+                    <div class="scanner-option">
+                        <label><input id="scannerAutomatic" type="checkbox" disabled> Update automatically after a card database refresh</label>
+                        <p>Use cached images first, then download missing artwork for new printings and recent releases from Scryfall. Rebuild uses local files only.</p>
+                    </div>
+                    <div class="scanner-option" id="scannerHistoryChoice" hidden>
+                        <label><input id="scannerHistory" type="checkbox"> <span id="scannerHistoryLabel"></span></label>
+                        <p>For this update only. A large library can use several GB of data. You can stop and resume later.</p>
+                    </div>
+                    <div class="scanner-option">
+                        <label><input id="scannerLearning" type="checkbox" disabled> Learn from cards I correct</label>
+                        <p>When you add a batch, remember corrected artwork on this computer. Only numerical features and printing IDs are saved. Turning this off pauses matching and learning.</p>
+                        <div class="scanner-learning-actions"><span id="scannerLearned"></span>
+                            <button type="button" id="scannerForget" disabled>Forget corrections</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+        {% endif %}
         <p class="database-preserve"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i><span>Your decks, custom cards, and artwork stay in place.</span></p>
     </div>
 </div>

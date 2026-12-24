@@ -14,7 +14,7 @@ html,body {margin:0;background:transparent}
 </head>
 <body data-search="{{ url_for('catalogue_scanner.library') }}" class="card-image-picker-page" data-sizes='{{ global_card_size_percentages|tojson }}'>
 {% include "_card_search_modal.html" %}
-<script src="{{ url_for('static',filename='scanner/picker.js',v='1') }}"></script>
+<script src="{{ url_for('static',filename='scanner/picker.js',v='3') }}"></script>
 <script src="/static/js/card_sizes.js"></script>
 <script src="/static/js/card_search_modal.js"></script>
 <script src="/static/js/dialog_focus.js"></script>

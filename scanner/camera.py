@@ -33,7 +33,7 @@ def _order(points):
     return np.ascontiguousarray(points)
 
 
-def _quad(contour, area, w, h):
+def _quad(contour, area, w, h, *, require_margin=True):
     if cv.contourArea(contour) < area:
         return None
     perimeter = cv.arcLength(contour, True)
@@ -46,7 +46,7 @@ def _quad(contour, area, w, h):
     # The inner frame can look like a complete card when the physical border
     # has already left the camera. Require clearance for that border.
     pad = max(3, .045 * lengths.min())
-    if np.any(points < pad) or np.any(points >= (w - pad, h - pad)):
+    if require_margin and (np.any(points < pad) or np.any(points >= (w - pad, h - pad))):
         return None
     if lengths.min() < 80 or np.min(lengths / np.roll(lengths, 2)) < .60:
         return None

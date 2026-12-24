@@ -296,6 +296,106 @@ function initializePackDownloader() {
   });
 }
 
+// The scanner is local to this computer. Opening unrelated settings should
+// never load the AI models or start a download.
+document.addEventListener("DOMContentLoaded", () => {
+  const panel = document.getElementById("scannerDatabase");
+  if (!panel) return;
+  const el = name => document.getElementById("scanner" + name);
+  const number = value => value == null ? "—" : value.toLocaleString();
+  const buttons = ["Update", "Rebuild", "Cancel", "Automatic", "Learning", "Forget", "History"];
+  let visible = false, pending = false, timer, last, queued;
+
+  function render(data) {
+    last = data;
+    const counts = data.counts;
+    const busy = data.running || data.refreshing;
+    const ready = counts?.ready;
+    el("Readiness").textContent = busy ? "Updating" : ready ? "Recognition ready" : "Setup needed";
+    el("Readiness").dataset.tone = busy ? "info" : ready ? "success" : "warning";
+    el("Updated").textContent = data.updated ?
+      new Date(data.updated).toLocaleString([], {dateStyle:"medium",timeStyle:"short"}) : "Bundled references";
+    el("Artwork").textContent = number(counts?.artwork);
+    el("Titles").textContent = number(counts?.titles);
+    const available = [];
+    if (counts?.new) available.push(number(counts.new) + " new artwork reference" + (counts.new === 1 ? "" : "s"));
+    if (counts?.missingTitles) available.push(number(counts.missingTitles) + " new title" + (counts.missingTitles === 1 ? "" : "s"));
+    el("Available").textContent = counts?.reason || (ready ?
+      (available.length ? available.join(" and ") + " available." : "Recent artwork and titles are up to date.") : "");
+    if (ready && counts?.awaitingArt) {
+      el("Available").textContent += " Waiting for artwork for " + number(counts.awaitingArt) +
+        (counts.awaitingArt === 1 ? " printing." : " printings.");
+    }
+    const progress = data.running && data.total > 0;
+    el("ProgressBar").hidden = !progress;
+    if (progress) {
+      el("ProgressBar").max = data.total;
+      el("ProgressBar").value = data.processed;
+    }
+    el("Progress").textContent = data.refreshing ? "Refreshing the card database…" :
+      data.message + (progress ? " " + number(data.processed) + " / " + number(data.total) : "");
+    el("Automatic").checked = data.automatic;
+    el("Learning").checked = data.learning;
+    el("Learned").textContent = number(data.learned) + (data.learned === 1 ? " saved correction" : " saved corrections");
+    el("HistoryChoice").hidden = !counts?.older || busy;
+    el("HistoryLabel").textContent = "Also download up to " + number(counts?.older) + " older images";
+    el("Update").hidden = el("Rebuild").hidden = data.running;
+    el("Cancel").hidden = !data.running;
+    buttons.forEach(name => { el(name).disabled = false; });
+    el("Update").disabled = el("Rebuild").disabled = busy || !ready;
+    el("Forget").disabled = !data.learned;
+  }
+
+  async function refresh(action, enabled) {
+    if (!visible && !action) return;
+    if (pending) {
+      if (action) queued = {action, enabled};
+      return;
+    }
+    pending = true;
+    clearTimeout(timer);
+    if (action) buttons.forEach(name => { el(name).disabled = true; });
+    try {
+      const response = await fetch("/card-catalogue/scanner/database", action ? {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({action, enabled, confirm:action === "forget"})
+      } : {cache:"no-store"});
+      const data = await response.json();
+      if (!response.ok) throw Error(data.message || "Scanner settings unavailable.");
+      if (action === "history") el("History").checked = false;
+      el("DatabaseError").hidden = true;
+      render(data);
+    } catch (error) {
+      if (last) render(last);
+      else el("Readiness").textContent = "Unavailable";
+      el("DatabaseError").hidden = false;
+      el("DatabaseError").textContent = error.message;
+    } finally {
+      pending = false;
+      if (queued) {
+        const next = queued;
+        queued = null;
+        refresh(next.action, next.enabled);
+      } else if (visible) timer = setTimeout(() => refresh(), last?.running || last?.refreshing ? 1200 : 12000);
+    }
+  }
+  for (const name of ["Automatic", "Learning"]) {
+    el(name).addEventListener("change", () => refresh(name.toLowerCase(), el(name).checked));
+  }
+  el("Update").onclick = () => refresh(el("History").checked ? "history" : "update");
+  el("Rebuild").onclick = () => refresh("rebuild");
+  el("Cancel").onclick = () => refresh("cancel");
+  el("Forget").onclick = () => {
+    if (confirm("Forget all saved scanner corrections on this computer? Your cards and artwork references will stay in place.")) refresh("forget");
+  };
+  new IntersectionObserver(([entry]) => {
+    visible = entry.isIntersecting;
+    if (visible) refresh();
+    else clearTimeout(timer);
+  }).observe(panel);
+  document.addEventListener("scanner-library-refreshed", () => refresh());
+});
+
 // *** CARD DATABASE - Download and Refresh Card Data ***
 function initializeRefreshCards() {
   const refreshButton = document.getElementById("refreshCardsButton");
@@ -545,7 +645,10 @@ function initializeRefreshCards() {
       const status = await fetchRefreshStatus();
       applyRefreshStatus(status);
 
-      if (!status.is_running && !refreshStarting) refreshObservedRunning = false;
+      if (!status.is_running && !refreshStarting && refreshObservedRunning) {
+        refreshObservedRunning = false;
+        document.dispatchEvent(new Event("scanner-library-refreshed"));
+      }
     } catch (error) {
       statusUnavailable = true;
       const timing = document.getElementById("refreshTiming");

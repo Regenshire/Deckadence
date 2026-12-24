@@ -2,13 +2,21 @@
 
 Open [Cards → Card Catalogue](http://127.0.0.1:5050/card-catalogue) on the computer with the camera and choose **Scan cards**. Camera access starts when you open the scanner. The browser may ask for video permission.
 
+## Scan a binder
+
+Choose **Binder Scan** in the scanner or on the paired phone. Show any group of cards, from part of a page to a whole spread. Move across the binder and pause briefly with the cards in focus. The scanner locates each card independently, straightens its image and reads the printing locally. In this mode the entire visible camera image is the scan area. You can also use **Scan page** or the phone’s **Take photo** button.
+
+Green outlines mark matches. Amber indicates a duplicate or a card to check. With **Count each printing once** on, overlapping views count the same printing once for the batch. The front and back of a double-sided card count as one printing. Different sets, numbers and suffixes such as #115 and #115p count separately. Select a numbered result to change the card, edit its finish or choose **Count this copy**. Turn off the switch to count repeated printings throughout the pending batch.
+
+Each new group gets a page number, even when it only covers part of a sheet. The batch count shows cards ready to add. The page summary shows how many the reader is still checking, how many it skipped and how many need attention. If a photo contains no complete cards, the previous page stays in the batch. **Undo page** removes the last group. Check **Batch** for the running list and use **Add cards** on the computer to save. If reflections or the edge of the camera view hide a card, move closer or change the angle and scan it again.
+
 ## Use a phone as the camera
 
 1. Open [Card Catalogue on the computer](http://127.0.0.1:5050/card-catalogue) and select **Phone**. You can also switch from the webcam with **Phone** in the scan window. Leave that tab open. The selected binder, tags and batch stay on the computer.
 2. Connect the phone to the same private network. Choose **Take photos** or **Live camera** on the desktop. Each mode has its own address. Scan the current QR code, or open the displayed address on the phone and enter the eight digits. You can also open **Card Catalogue → Scan cards** on the phone through the normal IP address. For live mode, use the secure link.
 3. For live scanning tap **Start camera** and allow video. The scanner requests the rear camera, without audio. **Camera** switches lenses. Tap the resolution to adjust quality and supported focus controls. The phone guide starts at full height, or the largest size that fits the width of the preview. To align a phone on a stand, tap the crop icon, adjust **Frame size**, drag the guide to any edge and tap **Done**. The zoom buttons change magnification. Hold a card still or use **Scan card**. Clear the view before presenting another copy. Turn **Auto** off to use only the shutter.
 4. The latest result, the finish and the batch count appear on the phone. **Change card** searches the computer's library by name, set or number. **Undo last** removes the latest phone capture. For earlier cards, quantity or destination, use the desktop. Opening the desktop editor or batch summary pauses phone capture.
-5. **Finish batch** on the computer lets you add all recognized cards together. **Disconnect** ends camera access. Keep the desktop tab until you add or discard your pending batch.
+5. On the computer, choose **Add** to save the ready cards. Unidentified cards stay in the scanner for correction.
 
 ### Take photos on the existing IP address
 
@@ -30,7 +38,7 @@ Return to the pairing screen and open the live QR code. The generated certificat
 ### What travels between devices
 
 - Only one phone can claim the current code. A code is good for ten minutes and allows eight attempts. Disconnecting, closing the scanner, two minutes without a device heartbeat or a six-hour session limit ends access. A phone cannot use its scanner credential to call the private desktop identification or control routes.
-- Live mode sends a compressed guide preview up to about three times per second. A stable card or shutter press sends the native guide crop separately. The desktop server runs the reader on the higher-resolution crop. Outside the guide, pixels stay on the phone.
+- Live mode sends a compressed guide preview up to about three times per second. A stable card or shutter press sends the native guide crop separately. The desktop server runs the reader on the higher-resolution crop. In Single card mode, pixels outside the guide stay on the phone. Binder Scan sends the full visible view so the computer can locate individual cards.
 - A failed upload retries using the same capture ID. The server remembers 128 recent receipts and keeps a bounded queue of unacknowledged photos in memory. During a connection problem, leave both pages open. **Retry sending photo** sends the pending capture again. Pending scans are not durable after a page reload or a server restart.
 - To test without using a physical camera, run `.\.venv\Scripts\python.exe -B tests\check_scanner_phone.py`. The test uses loopback, a temporary catalogue and certificate, a separate TLS verification client and two browser sessions. It covers a dropped response, phone correction and Undo, rear-camera constraints, live preview, duplicate suppression, capture, framing, zoom, desktop pause and disconnect.
 
@@ -50,14 +58,74 @@ The small motion check runs in the browser. It samples the middle of the guide o
 
 If **Reader offline** appears, Deckadence keeps checking the local service while the scanner is open. Leave a card still to let Auto scan try again. **Scan card** saves a photo immediately. The scanner rechecks these photos in place when the service returns and skips any you corrected or removed. Keep the scanner open until the reader finishes if you need those photos.
 
+## Binder defaults
+
+In **Card Catalogue**, choose **New binder** or open the gear beside an existing binder. Set **Default status** to Owned, Proxy or Wish list. Choose Regular, Foil or Etched for **Default finish** and separate **Default tags** with commas. These values apply to new manual additions and scans, including paired phone captures. You can override them before saving. Changes to defaults leave existing entries alone.
+
+Use the **New folder** icon next to the binder settings gear to create a subfolder. New folders copy their parent’s status, finish, tags and Upgrades setting. You can change those defaults separately. Use **Inside** in binder settings to move a folder and its contents. Selecting a binder or folder shows its own cards. Check **Filters → Show Cards in Sub Folders** to include all nested folders. Excluding a parent from Upgrades also excludes its folders.
+
+The card picker and scanner show the full path. Adding a card keeps the current binder open. A matching printing, status, finish, folder and set of tags increases the existing quantity. Custom artwork stays separate. **Undo** restores the previous quantity and reservations.
+
+For cards on hand, use **Mark unavailable** to set aside copies without a deck. **Assign to set** reserves copies for an existing set, including custom sets. Assignments leave the set’s card list unchanged. The **Not available** and **In sets** views show those quantities. Use the return arrow in card details to free a copy.
+
+Wish-list cards can go in any binder. They appear in both that binder and Wish list. **Mark owned** keeps the binder, finish and tags. Wanted cards stay separate from on-hand quantities and deck availability.
+
+## Card prices and viewing
+
+Catalogue and scanner prices default to Near Mint (NM) in USD. You can change **Card quality** in the catalogue for an individual entry. Choose a vendor above the list to change the preferred source for this tab. Select a price to compare Mana Pool and Card Kingdom. If a vendor has no quote, Deckadence checks the other vendor for the same finish. A dash means no quote is available. A total with **+ ?** covers only priced cards.
+
+The list shows the price per card and the total for the displayed quantity. **Owned value** excludes proxies and wish-list entries. Proxy entries have no prices. Wish-list amounts appear in red, with a separate cost to acquire those cards. A mixed scan batch keeps owned value and wish-list cost separate. Proxy scans use the standard sound. Use **Card value** to filter by the price of one card.
+
+When a printing is available only in foil or only in etched foil, Deckadence uses that finish even if the entry was saved as Regular. This also applies to new scans and changes of printing. When a printing has regular and foil versions, the scanner checks the separator between the set and language codes. The default **Auto** setting reads a star as Foil and a round dot as Regular. If the mark is unreadable, the scanner uses the binder’s default finish or Regular for Unsorted. You can correct the finish before saving.
+
+Switch to **Grid** to choose Auto sizing or a zoom percentage. Use the circular arrow to turn over a double-sided card. The grid, inspector and enlarged view share the same face. Foil and etched entries have a glitter background. Reduced motion turns off animated glitter and tilt.
+
+Right-click a binder or folder for **Add Folder**, **Change icon** and settings. Choose **Set symbol** to search by name or code, or **Upload SVG** for your own icon. Choose **Default** to restore the original icon.
+
+## Price history
+
+Open a binder’s settings and check **Enable Price History**. Choose **Day**, **Week** (the default), **Month**, **Quarter** or **Year** and save. Each binder and folder starts with tracking off. Enabling it records available prices for the cards directly in that binder. The next price update after each interval adds a point. Adding, removing or moving owned cards updates the relevant totals immediately.
+
+Use the chart icon next to a card in list or grid view to see its price per copy for that printing, finish and condition. The chart by the set name in card details shows owned cards from that printed set in the same binder. In **In sets**, select a set to see the history of copies assigned to it. The binder header shows that binder’s history. **All cards** and **Owned** show the combined history of enabled binders.
+
+Select **Mana Pool** or **Card Kingdom** in the history window to see that source’s USD prices. Each source has its own timeline. A partial total shows **+ ?** and the number of priced copies. The graph skips incomplete totals. Disabling tracking keeps earlier records and stops new entries for that binder.
+
+## Find treatments and missing cards
+
+In **Card Catalogue → Filters → Treatment**, select one or more treatments. A card can match any selected treatment. To find only foil copies of showcase cards, select **Showcase** under Treatment and **Foil** under Finish. A special treatment such as **Surge Foil** uses the foil finish of that specific printing.
+
+Open **Collection Helper**, choose your set codes and select **Treatment** to check a collection for the same styles. Leave it at **Any** to see all treatments. Choose **Run** to check your copies, then **Print to PDF** to download a checklist on Letter or A4 paper.
+
+The scanner prefers the ordinary collector number when a dagger variant of the same card exists. Use **Printings** to choose the † variant yourself. Collection Helper skips dagger variants unless you select **Include Dagger Variants (†)**.
+
+## Scan sounds
+
+Open **Scan cards → Settings → Scan sounds** to listen to each effect, adjust the volume or mute it. Click **Apply settings** to remember your choice in this browser. The app’s **Sound On/Off** setting also applies. With a paired phone, the computer plays the sound.
+
+The scanner uses the Pack Simulator’s preferred vendor and fallback for one near-mint card in the selected printing and finish. Prices are in USD. The standard sound plays under $2, with different effects starting at $2, $20 and $100. Increasing the quantity does not change the sound.
+
+Scanning and saving continue while prices load. When a price is missing, disabled or slow, you hear the standard effect. A late price never triggers a second sound. Unidentified cards stay silent.
+
 ## Check and add
 
 - Recognized cards go straight to **Ready**, including the reader's best match when several printings look similar. No per-card confirmation is required. A wrong printing can be included if you leave it unchanged. **Printings** and **Change card** let you correct it. Unidentified photos stay in Review.
-- The active binder, status and tags supply defaults. Use **Settings** to adjust the next scans. **Regular** is the default for new scans and the edit form. Choose **Foil** or **Etched** for a stack. **Auto** uses the detected finish with Regular as the fallback. A conflicting finish hint is informational.
+- Use **Settings** to adjust the destination and defaults for subsequent scans. New batches start with **Auto**. Choose a specific finish to apply it to subsequent scans.
+- Right-click a card in **Recent scans**, **View all** or the binder results and choose **Remove** to discard that scan from the pending batch.
 - Check the quantity before adding copies. Click the photo to inspect the crop at actual pixels. Use **Title**, **Set symbol** or **Collector no.** to jump to details in the original capture. If the reader spots a possible promo, prerelease or List mark, **Stamp** jumps to the relevant area. **Change card** opens a single-selection version of Add Cards. A correction preserves the captured photo and quantity. Late automatic results cannot overwrite the manual choice.
-- **Match repeats from corrected artwork** is on by default for desktop camera captures. A correction can help identify another copy in this batch. Conflicting printings suppress the artwork match. Switching this off clears the learned features and withdraws dependent matches that you have not edited. Phone captures use the full local reader separately.
-- **Finish batch** pauses intake and lists the pending scans. The explicit **Add** action writes only ready copies through the normal catalogue transaction. Unresolved scans stay available. The catalogue’s **Undo** reverses that batch until another catalogue edit replaces the undo step.
+- **Match corrections within this batch** lets the desktop camera recognize another copy from a correction in the open scanner. Conflicting artwork matches are skipped. You can control longer-term learning separately in **Settings → Card Database**.
+- Choose **Add** to save the ready cards in one step and keep scanning. **View all** opens the optional batch review. Unresolved photos stay in this tab. The catalogue’s **Undo** reverses the last saved batch until another catalogue edit replaces the undo step.
 - Pending card details stay in the catalogue tab when you close **Scan cards**. Reloading or leaving the catalogue loses unfinished entries. Finish the batch first.
+
+## Keep recognition up to date
+
+Open **Settings → Card Database → Scanner database** on the computer running Deckadence. The panel shows recognition status, artwork and title counts, new references and the last update.
+
+- **Update automatically** runs after a successful card database refresh. New printings, collector numbers and set symbols become available without restarting. Deckadence renders new titles locally, uses cached original images first, then requests missing public card images from Scryfall. It checks new printings and releases from the last 90 days. The scanner skips missing images and placeholders. It checks for the finished artwork on the next card database refresh, even for older sets.
+- **Update scanner database** starts the same work on demand. You can include older missing images for this run. **Stop update** keeps completed work. Select the older images option again to continue a historical download.
+- **Rebuild index** refreshes printing details, re-renders titles and reindexes cached artwork offline. It retains downloaded references and saved corrections.
+- **Learn from cards I correct** is on by default. When a batch is added, a changed identification can teach the local reader to recognize similar artwork. Each saved correction contains a printing ID, the encoder version and a 512-byte numerical description. Corrections stay on this computer. Turning learning off stops saving and using them. **Forget corrections** deletes them.
+
+Scryfall receives requests for public reference images. Recognition runs on this computer. Camera photos and corrections are never sent to Scryfall. Shared artwork can appear on several printings, so check the set and collector number when they matter.
 
 ## Clear scanner photos
 
@@ -65,11 +133,11 @@ Closing **Scan cards** stops the camera and clears captured photos, artwork comp
 
 On the computer running Deckadence, open **Settings → Advanced → Danger Zone → Clear Scanner Photos** and confirm **Clear Photos** to end all active scanner sessions. This clears the scanner’s server queue and preview. Other open scanner tabs clear their photos when they receive the request. A disconnected phone may need to reconnect or close its scanner tab. Unsent photos are discarded when the session ends.
 
-Cleanup leaves saved catalogue entries, reference artwork, local models and original files in your phone’s photo library alone.
+Photo cleanup leaves saved catalogue entries, numerical corrections, reference artwork, local models and original files in your phone’s photo library alone.
 
 ## Local models and data
 
-The live scanner uses `scanner/live.py` and `scanner/vision.py`. The strict reader reconciles title, symbol and printed identifiers. Uncertain reads get additional visual comparison. The title detector localizes text on the photo. It can retry with reduced glare and a different scale. It reads enlarged title regions from the native crop, checks the shape of the printed letters and compares learned title and illustration embeddings. The printing comparison also tests the lower-left set and collector area at multiple magnifications.
+The live scanner first compares the artwork with its local neural model. It aligns a shortlist of printings against the full card. For similar matches it enlarges the set symbol, collector line, copyright and stamp areas. A separate comparison checks the promo stamp against the unstamped version of the same illustration. When this pass is uncertain, the text reader checks the title, symbol and printed identifiers. The title detector localizes text on the photo. It can retry with reduced glare and a different scale. It reads enlarged title regions from the native crop, checks the shape of the printed letters and compares learned title and illustration embeddings. The printing comparison also tests the lower-left set and collector area at multiple magnifications.
 
 The models are trained on cached original card images and rendered local titles. No camera frames are used for training. The code checks possible printings against the local library even when artwork is missing. The review gallery keeps cache misses local. Neither a visual similarity score nor a shared illustration can certify a printing or finish. A paired phone uses the same local AI. There is no cloud inference.
 
@@ -77,8 +145,8 @@ The Windows and Linux releases include all six models and their runtime librarie
 
 | Display name | Packaged file | Purpose |
 | --- | --- | --- |
-| Deckadence Artwork v1 | `deckadence-artwork-v1.npz` | Compare 57,760 illustration references |
-| Deckadence Titles v1 | `deckadence-titles-v1.npz` | Compare 37,374 rendered card names |
+| Deckadence Artwork v1 | `deckadence-artwork-v1.npz` | Compare illustration references, including new printings |
+| Deckadence Titles v1 | `deckadence-titles-v1.npz` | Compare rendered card names |
 | Deckadence Stamps v1 | `deckadence-stamps-v1.npz` | Identify promotional stamps and The List markings |
 | Deckadence Art Treatment v1 | `deckadence-art-treatment-v1.npz` | Compare regular and extended art |
 | Deckadence PP-OCRv4 Detection | `deckadence-pp-ocrv4-detection.onnx` | Locate text |
@@ -92,13 +160,15 @@ Install the build dependencies with `python -m pip install -r requirements.txt -
 
 The four trained NPZ files are release inputs kept outside Git. Place them in `data/cache` or set `DECKADENCE_SCANNER_MODELS` to their directory. A fresh checkout can reuse the four NPZ files from the previous matching release under `_internal/scanner/models`. Development checkouts still recognize the older `scanner-*-v1.npz` names. Newly trained files use the names above.
 
-The build checks the six SHA-256 values in `scanner/models.py` and copies only the named inputs to `_internal/scanner/models`. After training or changing RapidOCR, verify the new models and update the corresponding checksums before building. The packaged scanner reads this managed folder directly, so a cache cleanup cannot remove its models.
+The builder verifies the six inputs. The four Deckadence training commands record a checksum beside each finished model. A new training run in the development cache is picked up on the next build. The two RapidOCR inputs keep their pinned checksums.
+
+The builder merges compatible public artwork, printing details and title references from the development index into staged copies of the models. It excludes personal corrections, camera photos, preferences and the database itself. The six models and their checksum manifest ship in `_internal/scanner/models`. The packaged scanner verifies the staged files during the build. The source models remain intact.
 
 The builder runs the packaged executable with `--check-scanner` before packaging. To repeat this check after extracting the release, run `.\Deckadence.exe --check-scanner` on Windows or `./Deckadence --check-scanner` on Linux. The check uses a disposable database and a generated text image. It leaves the live catalogue, camera and network ports alone.
 
 ### Training the Deckadence models
 
-To rebuild after a library refresh, run the following from the repository root in a Python environment with NumPy, Pillow and PyTorch. These commands use only existing local material. GPU training is optional. PyTorch is only needed for training. Restart Deckadence after rebuilding so it loads the new files.
+Ordinary set updates use the existing encoders and need no training. To train new weights, run these commands from the repository root in a Python environment with NumPy, Pillow and PyTorch. GPU training is optional. Restart the development app after training. References from different encoder weights are kept separate.
 
 ```powershell
 python -B -m scanner.train_visual --epochs 12
@@ -162,7 +232,7 @@ The training split excluded 335 pairs across 321 card names. The classifier sepa
 
 ### Separating visual recognition from transcription
 
-Run `python -B -m scanner.live_benchmark --count 50 --seed 7371` in the project environment. These switches operate only on the benchmark. The same 50 transformed modern cards were used in each row.
+Run `python -B -m scanner.live_benchmark --count 50 --seed 7371` in the project environment. These switches operate only on the benchmark. The benchmark reports first-choice name, set, collector number and exact printing separately. It also reports startup time, the median and 95th percentile per card, and how often a wrong suggestion would enter the batch automatically. Timings exclude camera settling, JPEG transfer and browser rendering. The following earlier checkpoint used the same 50 transformed modern cards in each row.
 
 | Options | Name first | Printing first | Printing in top five |
 | --- | ---: | ---: | ---: |

@@ -1,0 +1,79 @@
+<style>
+body:has(#collectionHelper[open]){overflow:hidden}
+</style>
+<div id="collectionHelper" data-pdf="{{ url_for('catalogue.helper_pdf') }}" data-url="{{ url_for('catalogue.helper_printings') }}" data-sets="{{ url_for('catalogue.helper_sets') }}" data-static="{{ url_for('static',filename='') }}">
+<template shadowrootmode="open">
+<link rel="stylesheet" href="{{ url_for('static',filename='vendor/fontawesome/css/all.min.css') }}">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/collection_helper.css',v='catalogue-treatment-1') }}">
+<svg aria-hidden="true" style="position:absolute;width:0;height:0"><symbol id="findIcon" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 27H6a2 2 0 0 1-2-2V7c0-1.1.9-2 2-2h13a2 2 0 0 1 2 2v4M9 1.8h14a2 2 0 0 1 2 2V10"/><circle cx="20" cy="20" r="6.8"/><path d="m25 25 5 5M9.5 10v5m-2.5-2.5h5"/></symbol></svg>
+<dialog id="finder" aria-labelledby="title">
+ <div class="frame">
+ <header class="heading">
+  <svg class="glyph" aria-hidden="true"><use href="#findIcon"/></svg><h1 id="title" tabindex="-1">Collection Helper</h1>
+  <div class="destination"><i class="fa-solid fa-book"></i><span id="place"></span></div>
+  <div class="printGroup">
+   <button id="print" disabled title="Print to PDF" aria-label="Print to PDF"><i class="fa-solid fa-file-pdf"></i><span>Print to PDF</span></button>
+   <button id="printOrder" aria-label="Print options" title="Print options" popovertarget="printMenu"><i class="fa-solid fa-chevron-down"></i></button>
+   <div class="menu" id="printMenu" popover role="group" aria-label="Print options">
+    <label class="paperChoice">Paper size
+     <select id="paperSize"><option value="letter">US Letter</option><option value="a4">A4</option></select>
+    </label>
+    <b>Print order</b><div id="printOptions"></div>
+   </div>
+  </div>
+  <button id="size" type="button" class="bare" aria-label="Maximize" title="Maximize" aria-pressed="false" aria-controls="finder"><i class="fa-solid fa-expand" aria-hidden="true"></i></button>
+  <button id="exit" class="bare" aria-label="Close" title="Close"><i class="fa-solid fa-xmark"></i></button>
+ </header>
+ <div class="split">
+ <form id="filters" autocomplete="off">
+  <div class="controls">
+   <div class="setsLabel"><label for="setSearch">Sets</label><span id="chosen" class="badge"></span><button class="link" id="clear" type="button">Clear</button></div>
+   <div class="setField">
+    <label class="search"><i class="fa-solid fa-magnifying-glass"></i><input type="search" id="setSearch" aria-label="Search sets" placeholder="Search set name or code" spellcheck="false"></label>
+    <div id="setList" class="scroll" role="group" aria-label="Set codes"></div>
+   </div>
+   <div class="pairs">
+    <div class="field"><label id="rarityTitle" for="rarity">Rarity</label><button class="select" id="rarity" type="button" popovertarget="rarityMenu" aria-labelledby="rarityTitle rarity"><span>Any</span><i class="fa-solid fa-chevron-down"></i></button>
+     <div class="menu" id="rarityMenu" popover aria-label="Rarity options" role="group"></div></div>
+    <div class="field"><label id="foilTitle" for="foil">Foil</label><button class="select" id="foil" type="button" popovertarget="foilMenu" aria-labelledby="foilTitle foil"><span>Any</span><i class="fa-solid fa-chevron-down"></i></button>
+     <div class="menu" id="foilMenu" popover aria-label="Foil options" role="group"></div></div>
+    <div class="field treatment"><label id="treatmentTitle" for="treatment">Treatment</label><button class="select" id="treatment" type="button" popovertarget="treatmentMenu" aria-labelledby="treatmentTitle treatment"><span>Any</span><i class="fa-solid fa-chevron-down"></i></button>
+     <div class="menu" id="treatmentMenu" popover aria-label="Treatment options" role="group"></div></div>
+    <label class="field">Min Price<span class="priceInput">$<input type="number" inputmode="decimal" step=".01" min="0" id="min" placeholder="0.00" aria-label="Min Price"></span></label>
+    <label class="field">Max Price<span class="priceInput">$<input type="number" inputmode="decimal" step=".01" min="0" id="max" placeholder="Any" aria-label="Max Price"></span></label>
+   </div>
+   <div class="copies"><label for="copies">Number of Card Copies</label>
+    <div class="stepper"><button type="button" id="minus" aria-label="Decrease copies"><i class="fa-solid fa-minus"></i></button><input type="number" min="1" step="1" required inputmode="numeric" id="copies" value="1"><button type="button" id="plus" aria-label="Increase copies"><i class="fa-solid fa-plus"></i></button></div>
+   </div>
+   <div class="checks">
+    <label><input type="checkbox" id="sub" checked>Include Sub Folders</label>
+    <label><input type="checkbox" id="all">Include All Owned Cards</label>
+    <label><input type="checkbox" id="proxies">Include Proxy Cards</label>
+    <label title="Track print variants such as FCA #63† separately from the standard number."><input type="checkbox" id="daggers">Include Dagger Variants (†)</label>
+   </div>
+   <div id="error" role="alert" hidden></div>
+  </div>
+  <footer><button id="reset" type="button" class="plain"><i class="fa-solid fa-rotate-left"></i>Reset</button><button type="submit" id="run" class="primary"><i class="fa-solid fa-play"></i>Run</button></footer>
+ </form>
+ <section class="results" aria-label="Missing cards">
+  <div id="summary" hidden></div>
+  <div class="toolbar"><button class="mobile" id="filterBtn" type="button"><i class="fa-solid fa-sliders"></i>Filters</button><h2>Missing cards</h2><span class="badge" id="count" aria-live="polite"></span><span id="printingCount"></span>
+    <label class="sort"><i class="fa-solid fa-arrow-down-wide-short"></i><select id="sort" aria-label="Sort missing cards"></select><i class="fa-solid fa-chevron-down"></i></label>
+    <div class="views" role="group" aria-label="Results view">
+      <button id="list" aria-pressed="false" title="List view" aria-label="List view"><i class="fa-solid fa-list"></i></button><button aria-pressed="true" title="Grid view" aria-label="Grid view" id="grid"><i class="fa-solid fa-grip"></i></button>
+    </div>
+  </div>
+  <div class="scroll" id="out" aria-busy="false" tabindex="0" aria-label="Results"></div>
+  <div id="pager" hidden><span></span><button class="bare" id="prev" aria-label="Previous page"><i class="fa-solid fa-chevron-left"></i></button><b></b><button class="bare" id="next" aria-label="Next page"><i class="fa-solid fa-chevron-right"></i></button></div>
+ </section>
+ </div>
+ </div>
+</dialog>
+<dialog id="inspect" aria-label="Card detail"><div id="art"></div>
+ <button id="flip" class="bare" title="Show back" aria-label="Show back" hidden><i class="fa-solid fa-rotate"></i></button>
+ <button id="back" class="bare" title="Back to cards" aria-label="Back to cards"><i class="fa-solid fa-xmark"></i></button>
+ <div class="inspectorFoot"><button class="bare" id="before" aria-label="Previous card"><i class="fa-solid fa-chevron-left"></i></button><div id="artLabel"></div><button class="bare" id="after" aria-label="Next card"><i class="fa-solid fa-chevron-right"></i></button></div>
+</dialog>
+
+</template>
+</div>

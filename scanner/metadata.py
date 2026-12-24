@@ -1,6 +1,6 @@
 """Build a small optional scanner cache from Deckadence's existing local download.
 
-Run python -m scanner.metadata after a local Scryfall refresh. The hot path never
+Updated after card database refreshes or via python -m scanner.metadata. The hot path never
 scans the raw export. Old or missing metadata supplies no evidence.
 """
 import json
@@ -26,6 +26,28 @@ def _paths():
             Path(paths.DATA_ROOT_DIR) / "cache" / f"scanner-metadata-v{VERSION}.json")
 
 
+def current(source, snapshot):
+    try:
+        # The metadata file is small relative to the full Scryfall export.
+        data = json.loads(snapshot.read_bytes())
+        return (data["version"] == VERSION and data["stamp"] == _stamp(source)
+                and bool(data["records"]) and isinstance(data.get("unpublished"), list))
+    except (OSError, KeyError, ValueError, TypeError):
+        return False
+
+
+def unpublished():
+    """IDs with no usable reference yet. Obsolete snapshots never suppress a download."""
+    source, snapshot = _paths()
+    try:
+        data = json.loads(snapshot.read_bytes())
+        if data["version"] == VERSION and data["stamp"] == _stamp(source):
+            return {key for key in data["unpublished"] if isinstance(key, str)}
+    except (OSError, KeyError, TypeError, ValueError):
+        pass
+    return set()
+
+
 def _aliases(row):
     names = set()
     for obj in [row, *(row.get("card_faces") or [])]:
@@ -45,12 +67,15 @@ def build(source, destination):
     records = {}
     artists = {}
     aliases = 0
+    waiting = []
     with source.open("rb") as stream:
         for line in stream:
             if not line.strip():
                 continue
             row = json.loads(line)
             sid = row["id"]
+            if row.get("image_status") in ("missing", "placeholder"):
+                waiting.append(sid)
             finishes = row.get("finishes") or []
             # Preserve uncertainty if new treatments appear in the input.
             mask = 0
@@ -69,7 +94,8 @@ def build(source, destination):
     if not records or stamp != _stamp(source):
         raise ValueError("Empty or changing metadata source")
     destination.parent.mkdir(parents=True, exist_ok=True)
-    snapshot = {"version": VERSION, "stamp": stamp, "records": records, "artists": artists}
+    snapshot = {"version": VERSION, "stamp": stamp, "records": records, "artists": artists,
+                "unpublished": waiting}
     with tempfile.NamedTemporaryFile(dir=destination.parent, mode="w", encoding="utf8", delete=False) as out:
         stage = Path(out.name)
         try:

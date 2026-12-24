@@ -1,5 +1,6 @@
 """File names and release checks for Deckadence's local scanner models."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import sys
@@ -12,6 +13,7 @@ TREATMENT = "deckadence-art-treatment-v1.npz"
 DETECTION = "deckadence-pp-ocrv4-detection.onnx"
 RECOGNITION = "deckadence-pp-ocrv4-recognition.onnx"
 BUNDLE_DIR = "scanner/models"
+MANIFEST = "deckadence-models.json"
 
 # Prior development filenames and upstream PP-OCRv4 filenames. The ONNX
 # files are distributed unmodified under their Deckadence package names.
@@ -24,7 +26,7 @@ SOURCES = {
     RECOGNITION: "ch_PP-OCRv4_rec_infer.onnx",
 }
 
-# Only reviewed model files may be copied out of the developer's cache.
+# Baseline digests for the original six release inputs.
 SHA256 = {
     ARTWORK: "d9c25602f9825a6533404eb614bd2ee2998629d113a4e95b48a34b2f9c27b8a7",
     TITLES: "a8b9ff4218a50cbb2a08a284f031f5c9fa64849a7a4c4ca1afe13c10eb8f5526",
@@ -49,6 +51,38 @@ def model_path(name, cache=None):
     return previous if not current.exists() and previous.is_file() else current
 
 
+def digest(path):
+    with Path(path).open("rb") as stream:
+        result = hashlib.sha256()
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            result.update(chunk)
+        return result.hexdigest()
+
+
+def record_training(output):
+    """Record the exact completed training output for the next release build."""
+    output = Path(output)
+    if output.name not in (ARTWORK, TITLES, STAMPS, TREATMENT):
+        return
+    receipt = output.with_suffix(".npz.sha256")
+    temp = receipt.with_suffix(".tmp")
+    temp.write_text(digest(output)+"\n", encoding="ascii")
+    temp.replace(receipt)
+
+
+def expected_digest(source, name, baseline):
+    if name in (DETECTION, RECOGNITION):
+        return baseline
+    manifest = source.parent / MANIFEST
+    # In a checkout, a completed training run supersedes the previous release.
+    receipt = source.with_suffix(".npz.sha256")
+    if not getattr(sys, "frozen", False) and source.name == name and receipt.is_file():
+        return receipt.read_text(encoding="ascii").strip()
+    if manifest.is_file() and source.name == name:
+        return json.loads(manifest.read_text(encoding="utf8"))[name]
+    return baseline
+
+
 def release_files():
     """Return PyInstaller DATA entries for exactly the six approved models."""
     cache = Path(os.environ.get("DECKADENCE_SCANNER_MODELS") or
@@ -58,12 +92,8 @@ def release_files():
         source = model_path(name, cache)
         if not source.is_file():
             raise FileNotFoundError(f"Missing scanner model {source}. See docs/live-card-scanner.md.")
-        digest = hashlib.sha256()
-        with source.open("rb") as stream:
-            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                digest.update(chunk)
-        if digest.hexdigest() != expected:
-            raise ValueError(f"Unexpected scanner model {source}. Check the release inputs and SHA256 in scanner/models.py.")
+        if digest(source) != expected_digest(source, name, expected):
+            raise ValueError(f"Unexpected scanner model {source}. Check the model and its training or release checksum.")
         entries.append((f"{BUNDLE_DIR}/{name}", str(source.resolve()), "DATA"))
     return entries
 

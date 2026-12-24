@@ -7,6 +7,57 @@ const {icon:I,escapeText:E,join:J} = window.CommanderCards;
 const {finishes,statuses,slug} = window.CatalogueInventory;
 const base=host.dataset.url, cam=window.scannerCamera;
 const imagePath = card => card?.preview || "";
+const sounds=window.createScanSounds?.(host);
+function scanSound(r) {
+  if (!sounds || r.skipped || !r.card || !modal.open || r.state!=="ready") return;
+  const uid=r.card.uid, finish=finishOf(r);
+  sounds.accepted(r.status==="Proxy"?null:uid, priceFinish(r),
+    ()=>modal.open && head()===r && r.card?.uid===uid && finishOf(r)===finish && !r.edited);
+}
+const prices=window.CataloguePrices;
+const pricing=prices.enabled;
+const priceFinish=r=>({Regular:"normal",Foil:"foil",Etched:"etched"})[finishOf(r)];
+const priced=r=>pricing&&r?.card&&r.status!=="Proxy";
+const quoteFor=r=>priced(r)?prices.get(r.card.uid,priceFinish(r)):null;
+let batchValue="",wishValue="";
+function scanPricing(r) {
+  const q=quoteFor(r);
+  if(!q)return "";
+  const tier=prices.tier(q.cents);
+  const sample=sounds?.master?`<button type="button" class="price-sample" data-act="playTier" data-level="${tier}" title="Play ${prices.levels[tier]}">${I("volume-high")}${prices.levels[tier]}</button>`:"";
+  return `<span title="${prices.compare(q)}">${q.vendor} · Each<b data-tier="${tier}">${prices.priceText(q)}</b></span>
+    ${sample}<span>Card value<b>${q.cents==null?prices.priceText(q):prices.money(q.cents*r.qty)}</b></span>`;
+}
+function updateScanPrices() {
+  if(!pricing || !modal.open) return;
+  const r=head(), price=$("#scanPrice");
+  if(price) {
+    price.classList.toggle("wish-price",r.status==="Wish list");
+    price.dataset.tier=prices.tier(quoteFor(r)?.cents);
+    price.innerHTML=scanPricing(r);
+  }
+  function subtotal(status,box){
+    const ready=batch.filter(item=>!item.skipped&&item.state==="ready"&&item.status===status);
+    const total=prices.total(ready,quoteFor,item=>item.qty);
+    box.hidden=!total.count;
+    box.title=total.known+" of "+total.count+" ready cards priced · USD, near mint";
+    box.querySelector("b").textContent=total.text;
+    return total.count?total.text:"";
+  }
+  batchValue=subtotal("Owned",$("#batchValue"));
+  wishValue=subtotal("Wish list",$("#wishValue"));
+  const entries=root.querySelectorAll(".entry [data-line-price]");
+  if(!entries.length) return;
+  const byLine=new Map(batch.map(item=>[item.id,item]));
+  for(const el of entries) {
+    const item=byLine.get(+el.dataset.linePrice), q=quoteFor(item);
+    if(!q) continue;
+    el.classList.toggle("wish-price",item.status==="Wish list");
+    el.textContent=q.cents==null?prices.priceText(q):prices.money(item.qty*q.cents);
+    el.title=prices.compare(q);
+  }
+}
+prices.subscribe(updateScanPrices);
 const picker=$("#picker");
 // Upgrade the toolbar even for a cached catalogue shell.
 $("#take")?.remove();
@@ -25,24 +76,29 @@ const opts = (arr,selected) => J(arr,v => option(v,v,selected));
 const plural = (n,one,many=one+"s") => n+" "+(n===1?one:many);
 const cardCount = n => plural(n,"card");
 const sum = rows => rows.reduce((n,r)=>n+r.qty,0);
-const unique = rows => new Set(rows.map(r=>r.card?.uid).filter(Boolean)).size;
+// Two faces can have different local UUIDs but share one printing ID.
+const printingKey=card=>card?.printingId||card?.uid;
+const unique = rows => new Set(rows.map(r=>printingKey(r.card)).filter(Boolean)).size;
+const foilLabel=card=>card?.foilLabel||(card?.surge?"Surge Foil":"Foil");
 const inv=window.CatalogueInventory;
-const binders=()=>["Unsorted",...inv.binders.map(b=>b.name)];
-let defaults, serial=0, saving=false, revision=0;
+const binderOptions=id=>option(-1,"Unsorted",id)+
+  J(inv.binderTree().ordered,node=>option(node.id,node.path,id));
+let wishScope=false, filterTags=[], defaults, serial=0, saving=false, revision=0;
 let toastTimer, sheetMode, editing, returnTo, tab="All", onSave, onCount;
 const batch=[];
 let readerState="Preparing local AI…";
 let retryTimer, retryDelay=2000, readerCheck=0, offline=false;
-const head=()=>batch[0];
+const head=()=>batch.find(r=>!r.skipped && r.state!=="empty");
 const byId=id=>batch.find(r=>r.id===Number(id));
 const reviewCount=()=>batch.filter(r=>r.state==="review").length;
 const sources=new Map();
-const dest = r => r.status + (r.status==="Wish list" ? "" : " / "+r.binder);
+const dest = r => r.status+" / "+inv.binderPath(r.binder);
 function makeRow(crop) {
   return {...defaults,id:++serial,crop,state:"working",card:null,candidates:[],reason:"",edited:false};
 }
 function finishOf(r) {
-  return finishes.includes(r.finish)?r.finish:"Regular";
+  if((r.finish==="Regular"||r.finish==="Auto")&&r.card?.implicitFinish)return finishes[r.card.implicitFinish];
+  return finishes.includes(r.finish)?r.finish:finishes[inv.binders[r.binder]?.defaultFinish]||"Regular";
 }
 function status(r,compact=false) {
   const [icon,label,color] = ({
@@ -53,14 +109,14 @@ function status(r,compact=false) {
 }
 function subline(r) {
   if (!r.card) return r.state==="working"?"Checking the printing…":"Choose a printing";
-  const finish = !finishes.includes(r.finish) ? "" : `<span>·</span> <span class="${r.finish==="Foil"?"foil":""}">${E(r.finish)}</span>`;
+  const finish = !finishes.includes(r.finish) ? "" : `<span>·</span> <span class="${r.finish==="Foil"?"foil":""}">${E(r.finish==="Foil"?foilLabel(r.card):r.finish)}</span>`;
   return `${setIcon(r.card)} ${E(r.card.code)} <span>#${E(r.card.no)}</span> ${finish}`;
 }
 const title = r => r.card?.name || (r.state==="working"?"Identifying…":"Select a card");
-function entry(r,compact=true) {
-  const item=`<button class="entry" data-act="edit" data-id="${r.id}" title="${E(r.reason||dest(r))}">
-    ${mini((r.edited || !r.crop) && imagePath(r.card) || r.crop)}<span class="idtext"><strong>${E(title(r))}</strong><span class="edition">${subline(r)}</span></span>
-    <span class="qty">×${r.qty}</span>${status(r,compact)}${I("chevron-right")}</button>`;
+function entry(r,compact=true,badge="",cls="") {
+  const item=`<button class="entry ${cls}" data-act="edit" data-id="${r.id}" title="${E(r.reason||dest(r))}">
+    ${badge}${mini((r.edited || !r.crop) && imagePath(r.card) || r.crop)}<span class="idtext"><strong>${E(title(r))}</strong><span class="edition">${subline(r)}</span></span>
+    ${r.skipped?`<span class="needs">Skipped ${I("clone")}</span>`:`${!badge||r.qty!==1?`<span class="qty">×${r.qty}</span>`:""}${priced(r)?`<b data-line-price="${r.id}"></b>`:""}${status(r,compact)}${badge?"":I("chevron-right")}`}</button>`;
   return item;
 }
 function quantity(r) {
@@ -73,16 +129,17 @@ function quantity(r) {
 function last(r,pending) {
   if (!r) return '<h3>Last capture</h3><div class="empty-msg">Your photo and card details will appear here.</div>';
   const p = r.card;
-  const choice = `<select id="finishChoice" aria-label="Card finish">${opts(finishes,finishOf(r))}</select>`;
+  const choice = `<select id="finishChoice" aria-label="Card finish">${J(finishes,v=>option(v,v==="Foil"?foilLabel(p):v,finishOf(r)))}</select>`;
   return `<div class="capline"><h3>Last capture</h3>${status(r)}</div>
     <div class="identity">${mini(r.crop || imagePath(r.card),!!r.crop)}
       <div>
         <div class="name-line"><button class="plain" data-act="edit" title="Edit capture">${E(title(r))}</button></div>
         <div class="edition-line">${setIcon(p)}<span class="cut">${E(p?.set || (r.state==="working"?"Reading the card…":"Printing unknown"))}</span></div>
-        <span class="edition">${p?E(p.code+" · #"+p.no):r.state==="working"?pending+" still processing":"Choose the correct card"}${r.edited?" · Edited":r.evidence?" · AI match":""}</span>
+        <span class="edition">${p?E(p.code+" · #"+p.no+(r.finish==="Foil"&&foilLabel(p)!=="Foil"?" · "+foilLabel(p):"")):r.state==="working"?pending+" still processing":"Choose the correct card"}${r.edited?" · Edited":r.evidence==="learned"?" · Saved correction":r.evidence?" · AI match":""}</span>
       </div>
     </div>
     ${p && r.finishWarning?`<div class="scan-warning">${E(r.finishWarning)}</div>`:""}
+    ${priced(r)?'<div id="scanPrice"></div>':""}
     <div class="edit-line">
       ${quantity(r)+choice}
     </div>
@@ -92,34 +149,45 @@ function last(r,pending) {
     </div>`;
 }
 function draw() {
-  const all=batch, r=head(), reviews=reviewCount(), pending=all.filter(x=>x.state==="working").length;
+  for(const item of batch) if(item.card)item.finish=finishOf(item);
+  binderScan.markDuplicates();
+  const all=binderScan.counted(), r=head(), reviews=reviewCount(), pending=all.filter(x=>x.state==="working").length;
   $("#destination").innerHTML=`${I(defaults.status==="Wish list"?"star":"book")}<span class="cut">${E(dest(defaults))}</span>${I("chevron-down")}`;
-  $("#last").innerHTML=last(r,pending);
-  $("#recent").innerHTML=J(all.slice(1,21),x=>entry(x)) || '<p class="empty-msg">No earlier scans</p>';
+  $("#last").innerHTML=cam.binder?"":last(r,pending);
+  $("#recent").innerHTML=cam.binder?"":J(all.slice(1,21),x=>entry(x)) || '<p class="empty-msg">No earlier scans</p>';
   $("#history [data-act=all]").disabled=!all.length;
-  $("#counts").innerHTML=`${I("layer-group")}<b>${cardCount(sum(all))}</b><span class="sep">·</span><span>${plural(unique(all),"printing")}</span>`;
+  const ready=binderScan.ready();
+  $("#counts").innerHTML=`${I("layer-group")}<b>${cardCount(sum(ready))}</b><span class="sep">·</span><span>${plural(unique(ready),"printing")}</span>`;
   $("#review").hidden=!reviews;
   $("#review").innerHTML=I("triangle-exclamation")+"Review ("+reviews+")";
-  $("#finish").disabled=!all.length;
-  $("#finish").title="Check the batch before adding cards";
-  onCount?.(batch.length);
+  $("#finish").disabled=saving || binderScan.cutting || !ready.length || !!pending;
+  $("#finish").title=pending?"Identifying cards…":ready.length?"Add "+cardCount(sum(ready))+" to the catalogue":"No ready cards yet";
+  $("#finish").innerHTML=(ready.length?"Add "+cardCount(sum(ready)):"Finish batch")+" "+I("arrow-right");
+  onCount?.(all.length);
+  binderScan.render();
   controls();
   if (!saving && sheet.open && ["all","finish","review"].includes(sheetMode)) list(sheetMode,false);
+  if(pricing) {
+    for(const row of all) if(priced(row)) prices.request(row.card.uid,priceFinish(row),"scan");
+    updateScanPrices();
+  }
 }
 function controls() {
   $("#source").innerHTML=`<span class="dot"></span><span class="cut">${E(cam.name)}</span>${I("chevron-down")}`;
   $("#source").classList.toggle("live",!!cam.active);
   $("#rotate").hidden=$("#align").hidden=$("#quality").hidden=$("#magnification").hidden=!cam.active || cam.adjusting;
+  if(cam.binder) $("#align").hidden=true;
   const toggle=$("#pause");
   toggle.setAttribute("aria-checked",String(cam.automatic));
   toggle.innerHTML='<span class="switch-track"></span>Auto scan';
   toggle.disabled=!cam.active || cam.adjusting;
-  $("#undoLast").disabled=!head();
+  $("#undoLast").disabled=!batch.length || binderScan.cutting;
+  $("#undoLast").innerHTML=I("rotate-left")+(batch[0]?.page?" Undo page":" Undo last");
   const next=$("#next");
   next.className="primary";
   next.innerHTML=I("camera")+cam.actionLabel();
-  next.disabled=cam.adjusting || (cam.connected && !cam.active);
-  next.title=cam.active?"Scan this card now (Space)":"";
+  next.disabled=cam.adjusting || binderScan.busy() || (cam.connected && !cam.active);
+  next.title=cam.active?(cam.binder?"Scan this page now (Space)":"Scan this card now (Space)"):"";
 }
 function cue(tone,icon,what,hint="") {
   $("#view").dataset.tone=tone;
@@ -170,17 +238,60 @@ function suggestRepeat(r,confirmed) {
   r.reason="Matched artwork from a card you corrected in this batch.";
 }
 function confirmedArt() {
-  return batch.filter(x=>x.edited && x.state==="ready" && x.card && x.appearance);
+  // Explicitly selecting a † variant applies to that scan only.
+  return batch.filter(x=>x.edited && x.state==="ready" && x.card && x.appearance &&
+    !String(x.card.no).includes("†"));
 }
 function refreshRepeats() {
   const confirmed=confirmedArt();
   for(const r of batch) suggestRepeat(r,confirmed);
 }
+function discard(row) {
+  const index=batch.indexOf(row);
+  if(index<0) return;
+  batch.splice(index,1);
+  releasePhoto(row);
+  if(row.edited) refreshRepeats();
+}
+
+// Keep the original row ID while the reader adds newer captures above it.
+const scanMenu=document.createElement("div");
+scanMenu.id="scanMenu";
+scanMenu.setAttribute("role","menu");
+scanMenu.setAttribute("aria-label","Scan actions");
+scanMenu.popover="auto";
+scanMenu.innerHTML='<button role="menuitem" type="button">'+I("trash-can")+'Remove</button>';
+root.addEventListener("contextmenu",event=>{
+  const item=event.target.closest('.entries .entry[data-act="edit"][data-id]');
+  if(!item || saving || !byId(item.dataset.id)) return;
+  event.preventDefault();
+  if(scanMenu.matches(":popover-open")) scanMenu.hidePopover();
+  scanMenu.dataset.id=item.dataset.id;
+  item.closest("dialog").append(scanMenu);
+  scanMenu.showPopover();
+  const rect=item.getBoundingClientRect();
+  const x=event.clientX || rect.left+20, y=event.clientY || rect.top+rect.height/2;
+  scanMenu.style.left=Math.max(6,Math.min(x,innerWidth-scanMenu.offsetWidth-6))+"px";
+  scanMenu.style.top=Math.max(6,Math.min(y,innerHeight-scanMenu.offsetHeight-6))+"px";
+  scanMenu.firstElementChild.focus({preventScroll:true});
+});
+scanMenu.firstElementChild.onclick=()=>{
+  const row=byId(scanMenu.dataset.id);
+  scanMenu.hidePopover();
+  if(!row || saving) return;
+  const label=title(row);
+  discard(row);
+  draw();
+  toast("Removed "+label);
+};
+root.addEventListener("scroll",()=>{
+  if(scanMenu.matches(":popover-open")) scanMenu.hidePopover();
+},true);
 function undo() {
+  if(batch[0]?.page) return binderScan.undoPage(batch[0].page);
   if(!head()) return;
-  const item=batch.shift();
-  releasePhoto(item);
-  if(item.edited) refreshRepeats();
+  const item=head();
+  discard(item);
   draw();
   toast("Undid "+title(item));
 }
@@ -203,26 +314,37 @@ const cancel=btn("dismiss","Cancel");
 function fields(d,settings) {
   return `<div class="formgrid">
     <label class="field">Status<select name="status">${opts(statuses,d.status)}</select></label>
-    <label class="field">Binder<select name="binder" ${d.status==="Wish list"?"disabled":""}>${opts(binders(),d.binder)}</select></label>
+    <label class="field">Binder<select name="binder">${binderOptions(d.binder)}</select></label>
     <label class="field">Quantity<input name="qty" type="number" min="1" max="9999" value="${d.qty}" required></label>
     <label class="field">Finish<select name="finish" required>
-      ${opts(finishes,settings?d.finish:finishOf(d))}${settings?option("Auto","Auto",d.finish):""}
+      ${settings?option("Auto","Auto",d.finish):""}${opts(finishes,settings?d.finish:finishOf(d))}
     </select></label>
-    <label class="field wide">Tags<input name="tags" value="${E(d.tags.join(", "))}" placeholder="Separate tags with commas" maxlength="160"></label>
+    <label class="field wide">Tags<input name="tags" value="${E(d.tags.join(", "))}" placeholder="Separate tags with commas" maxlength="400"></label>
   </div>`;
 }
 function properties(form) {
   const d=Object.fromEntries(new FormData(form));
-  return {status:d.status,binder:d.binder||"Unsorted",qty:Number(d.qty),finish:d.finish,tags:slug(d.tags.split(","))};
+  return {status:d.status,binder:Number(d.binder),qty:Number(d.qty),finish:d.finish,tags:slug(d.tags.split(","))};
+}
+function soundFields() {
+  if(!sounds) return "";
+  if(!sounds.master) return '<hr><h3>Scan sounds</h3><p class="hint">Sound is turned off in Config.</p>';
+  return `<hr><h3>Scan sounds</h3>
+    <label class="tick"><input type="checkbox" name="scanSound" ${sounds.enabled?"checked":""}> Play on successful scan</label>
+    <label class="scan-volume">Volume <input type="range" name="scanVolume" value="${sounds.volume}" min="0" max="100"></label>
+    <div class="sound-samples">${["Under $2","$2+","$20+","$100+"].map((label,i)=>
+      `<button type="button" data-act="sample" data-level="${i}" title="Play sample · ${label}">${I("volume-high")}${label}</button>`).join("")}</div>
+    <p class="hint">Uses the price of one card in the selected finish. Missing or disabled prices use the standard sound. Paired scans play on this computer.</p>`;
 }
 function settings() {
-  openSheet("settings","Scan settings",`<form id="config" class="inner">
+  openSheet("settings","Scan settings",`<form id="config" class="inner" data-binder="${defaults.binder}">
     <h3>New captures</h3><p>Existing scans keep their current settings.</p>
     ${fields(defaults,true)}
-    <p class="hint">Regular is the default. Choose Foil or Etched for a stack, or Auto to use detected finishes with Regular as the fallback.</p>
-    <label class="tick"><input type="checkbox" name="compareArt" ${compareArt?"checked":""}> Match repeats from corrected artwork</label>
+    <p class="hint">Auto reads the printed star or dot. If the mark is unclear, it uses the binder’s default finish.</p>
+    <label class="tick"><input type="checkbox" name="compareArt" ${compareArt?"checked":""}> Match corrections within this batch</label>
     <p class="hint">Matches are ready to add. You can change any card before finishing.</p>
     <p id="readerState" class="hint" role="status">${E(readerState)}</p>
+    ${soundFields()}
     <hr>
     <h3>Camera</h3>
     <label class="field">Resolution<select name="resolution">${cam.lens.options()}</select></label>
@@ -232,7 +354,7 @@ function settings() {
   </form>`,cancel+'<button class="primary" form="config">Apply settings</button>');
 }
 function list(kind,reset=true) {
-  const finishing=kind==="finish", all=batch, ready=all.filter(r=>r.state==="ready"), pending=all.filter(r=>r.state==="working");
+  const finishing=kind==="finish", all=binderScan.counted(), ready=all.filter(r=>r.state==="ready"), pending=all.filter(r=>r.state==="working");
   const summary=`<div class="summary"><b>${cardCount(sum(all))} · ${plural(unique(all),"printing")}</b>
     ${finishing?`<p>${cardCount(sum(ready))} ready. ${reviewCount()?plural(reviewCount(),"scan")+" to review.":""} ${pending.length?pending.length+" still processing.":""}</p>
       <p class="hint">Only ready cards will be added to your catalogue. Scans in review stay in this tab.</p><p class="save-error" role="alert"></p>`:""}</div>`;
@@ -246,6 +368,7 @@ function list(kind,reset=true) {
     <div class="entries">${J(matches,r=>entry(r,false))||'<p class="empty-msg">No scans in this view</p>'}</div>`,
     finishing?btn("back","Back to scanner")+`<button data-act="commit" class="primary" ${!ready.length||pending.length?"disabled":""}>Add ${cardCount(sum(ready))}</button>`:
     btn("dismiss","Back to scanner"),reset);
+  updateScanPrices();
 }
 let selected, timer;
 function candidates(cards) {
@@ -274,6 +397,11 @@ async function search(text) {
 }
 function selectCard(p) {
   selected=p;
+  const finish=$("#editor [name=finish]");
+  if(finish){
+    finish.querySelector('option[value="Foil"]').textContent=foilLabel(p);
+    if(p?.implicitFinish && finish.value==="Regular")finish.value=finishes[p.implicitFinish];
+  }
   $("#choice").textContent=p?p.name+" · "+p.code+" #"+p.no:"Select a printing";
   $("#save").disabled=!p;
   sheet.querySelectorAll("[data-uid]").forEach(b=>{
@@ -290,6 +418,8 @@ function edit(r) {
   const note=r.reason || (r.state==="working"?"The reader is still working. Your manual choice takes priority.":"");
   openSheet("edit",r.state==="review"?"Review capture":"Edit capture",
     `<form class="inner" id="editor">
+      ${r.page?`<p class="pocket-info">Page ${r.page.number} · Card ${r.slot}
+        ${r.duplicate && binderScan.one?` · Also on ${E(r.duplicate)} <button type="button" class="plain text" data-act="includeCopy">${r.skipped?"Count this copy":"Skip this copy"}</button>`:""}</p>`:""}
       ${note?`<p class="reason">${E(note)}</p>`:""}
       <div class="edit-grid">
         ${r.crop?`<button class="photo plain" type="button" data-act="zoom" title="Enlarge capture">
@@ -335,45 +465,60 @@ function leaveEditor() {
 function dismiss() {
   if(sheetMode==="edit") leaveEditor(); else sheet.close();
 }
+async function rememberCorrections(rows) {
+  const items=rows.filter(r=>r.learning && r.corrected && r.appearance && r.card.uid!==r.originalUid)
+    .map(r=>({entry:r.entryId,uid:r.card.uid,features:r.appearance.slice(0,4).map(v=>Array.from(v))}));
+  for(let i=0;i<items.length;i+=64) {
+    const reply=await fetch(base+"/corrections",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify(items.slice(i,i+64))});
+    if(!reply.ok) throw Error("Could not save corrections.");
+  }
+}
 async function commit() {
-  const added=batch.filter(r=>r.state==="ready");
-  if(saving || !added.length || batch.some(r=>r.state==="working")) return;
+  const added=binderScan.ready();
+  if(saving || binderScan.cutting || !added.length || batch.some(r=>r.state==="working")) return;
   saving=true;
+  let correctionError=false;
   sheet.inert=true;
-  const button=sheet.querySelector('[data-act="commit"]');
+  const button=sheet.open?sheet.querySelector('[data-act="commit"]'):$("#finish");
+  modal.inert=true;
   button.disabled=true;
   button.textContent="Adding…";
   try {
     const entries=added.map(r=>{
       const id=r.entryId ||= inv.newId();
-      const binder=r.status==="Wish list"?-1:binders().indexOf(r.binder)-1;
-      if(binder < -1) throw Error("Choose a current binder in the scan editor.");
+      const binder=r.binder;
+      if(binder!==-1 && !inv.binders[binder]) throw Error("Choose a current binder in the scan editor.");
       return [id,{id,uid:r.card.uid,qty:r.qty,status:statuses.indexOf(r.status),
         finish:finishes.indexOf(r.finish),binder,tags:r.tags,assign:{}}];
     });
-    await onSave(entries.reverse());
+    const saved=await onSave(entries.reverse());
+    for(const r of added)r.entryId=saved?.targets?.[r.entryId]||r.entryId;
+    // A correction failure must never retry a committed catalogue transaction.
+    try { await rememberCorrections(added); }
+    catch { correctionError=true; }
   } catch(error) {
     button.disabled=false;
     button.textContent="Add "+cardCount(sum(added));
-    sheet.querySelector(".save-error").textContent=error.message;
+    if(sheet.open) sheet.querySelector(".save-error").textContent=error.message;
+    else {cue("warn","triangle-exclamation","Cards not added",error.message);toast(error.message);}
     return;
   } finally {
-    sheet.inert=false;
+    modal.inert=sheet.inert=false;
     saving=false;
     if(cleanupPending) queueMicrotask(close);
   }
   const sent=new Set(added);
   for(const r of added) releasePhoto(r);
-  const remaining=batch.filter(r=>!sent.has(r));
+  const remaining=batch.filter(r=>!sent.has(r) && binderScan.included(r));
+  for(const row of batch) if(!binderScan.included(row)) releasePhoto(row);
   batch.length=0;
   batch.push(...remaining);
+  binderScan.complete();
   refreshRepeats();
   sheet.close();draw();
-  openSheet("complete","Batch added",`<div class="inner">
-    <h3>${cardCount(sum(added))} added to your catalogue</h3>
-    ${J([...new Set(added.map(dest))],d=>`<p>${E(d)} · ${cardCount(sum(added.filter(r=>dest(r)===d)))}</p>`)}
-    <p>${batch.length?plural(batch.length,"scan")+" left in this tab. ":""}Use Undo in the catalogue to reverse this batch.</p>
-  </div>`,btn("closeAll","View catalogue")+btn(reviewCount()?"review":"restart",reviewCount()?"Review remaining":"Continue scanning","","primary"));
+  const left=batch.length?" · "+plural(batch.length,"scan")+" left for review":"";
+  toast(correctionError?"Cards added. Couldn’t remember corrections.":cardCount(sum(added))+" added to the catalogue"+left);
 }
 function source() {
   openSheet("source","Camera source",`<div class="inner">
@@ -410,17 +555,21 @@ function applyRead(r,read) {
   r.card=["unknown","unresolved","unavailable"].includes(read.status)?null:read.cards[0]||null;
   r.candidates=read.cards;
   r.evidence=read.evidence;
-  if(compareArt && read.appearance) r.appearance=read.appearance.map(v=>Int8Array.from(v));
+  r.originalUid=r.card?.uid;
+  r.learning=!!read.learning;
+  if((compareArt || r.learning) && read.appearance) r.appearance=read.appearance.map(v=>Int8Array.from(v));
   r.regions=read.regions;
   r.rotation=read.rotation;
   const actual=({nonfoil:"Regular",foil:"Foil",etched:"Etched"})[read.finish?.finish];
-  const automatic=r.finish==="Auto";
-  if(automatic) r.finish=actual||"Regular";
+  if(r.finish==="Auto" && actual) r.finish=actual;
   const choices=read.finish?.allowed || [];
+  const sole=choices.length===1?({foil:1,etched:2})[choices[0]]:0;
+  if(r.card && sole && r.card.implicitFinish==null)r.card.implicitFinish=sole;
+  if(r.card)r.finish=finishOf(r);
   const metadataConflict=choices.length && finishes.includes(r.finish) &&
     !choices.includes(({Regular:"nonfoil",Foil:"foil",Etched:"etched"})[r.finish]);
   const conflict=metadataConflict || read.finish?.status==="review" || (actual && r.finish!==actual);
-  r.finishWarning=r.card && conflict?(actual && r.finish!==actual?
+  r.finishWarning=r.card && conflict && !(r.card.implicitFinish && finishes[r.card.implicitFinish]===r.finish)?(actual && r.finish!==actual?
     "The reader suggests "+actual+". Change the finish if needed.":
     metadataConflict?"This finish is not listed for the printing. Check this card.":
     "The finish marking is unclear."):"";
@@ -428,6 +577,8 @@ function applyRead(r,read) {
   r.state=r.card?"ready":"review";
   if(!r.card) r.reason=read.status==="unavailable"?"Reader offline. Choose a card manually.":"The printing could not be read. Search for it by name or set.";
   else if(r.finishWarning) r.reason=r.finishWarning;
+  else if(read.evidence==="standard_printing") r.reason="Standard printing selected. The † variant is available under Printings.";
+  else if(read.evidence==="learned") r.reason="Matched a saved correction on this computer.";
   else if(read.mark) r.reason="A possible stamp was detected. Use Stamp to inspect it.";
   else if(read.status==="provisional") r.reason="Similar printings found. The lower-priced one is selected.";
   else if(read.status!=="matched") r.reason="Best available match. You can choose another printing below.";
@@ -444,7 +595,12 @@ async function identify(r,blob,token) {
     if(!response.ok) throw Error();
     const read=await response.json();
     if(controller!==currentRead || (token ? !token.valid() : (!batch.includes(r) || r.edited))) return {};
+    if(token && read.evidence==="empty") return {empty:true};
     applyRead(r,read);
+    if(r.page && !r.card && (read.evidence==="empty" || (!read.cards.length &&
+       r.points.some(([x,y])=>Math.min(x,y,1-x,1-y)<.007)))) {
+      r.state="empty";r.reason="No complete card detected. Move the camera to include the whole card.";
+    }
   } catch {
     if(controller!==currentRead || (token ? !token.valid() : (r.edited || !batch.includes(r)))) return {};
     if(transient) readerUnavailable();
@@ -456,13 +612,15 @@ async function identify(r,blob,token) {
     clearTimeout(timeout);
     if(currentRead===controller) currentRead=null;
   }
-  if(r.appearance && !r.card) suggestRepeat(r,confirmedArt());
+  if(r.state!=="empty" && r.appearance && !r.card) suggestRepeat(r,confirmedArt());
   if(token) {
     if(!r.card || !token.valid()) return {};
-    if(token.lastName===r.card.name) return {name:r.card.name,duplicate:true};
+    const last=byId(token.lastRowId);
+    if(last && printingKey(last.card)===printingKey(r.card))
+      return {name:r.card.name,rowId:last.id,duplicate:true};
     r.crop=URL.createObjectURL(blob);
     batch.unshift(r);
-  } else if(head()===r && modal.open) {
+  } else if(!r.page && head()===r && modal.open) {
     if(r.card) cue("good","circle-check","Scanned",r.card.name);
     else if(r.retryPhoto) cue("warn","triangle-exclamation","Photo saved","Reader offline. Retrying automatically…");
     else cue("warn","triangle-exclamation","No match","Photo saved. Use Change card or scan again.");
@@ -477,7 +635,8 @@ async function identify(r,blob,token) {
     alignPhoto(r);
   }
   draw();
-  return {name:r.card?.name};
+  scanSound(r);
+  return {name:r.card?.name,rowId:r.id};
 }
 function releasePhoto(row) {
   if(row.crop.startsWith("blob:")) URL.revokeObjectURL(row.crop);
@@ -486,7 +645,7 @@ function releasePhoto(row) {
   delete row.appearance;
   delete row.regions;
   delete row.rotation;
-  if(!row.card) {
+  if(!row.card && row.state!=="empty") {
     row.state="review";
     row.reason="Scan photo cleared. Choose the card manually or remove this entry and rescan.";
   }
@@ -517,6 +676,9 @@ function close() {
   if(!modal.open) return;
   if(saving) {cleanupPending=true;return;}
   cleanupPending=false;
+  if(scanMenu.matches(":popover-open")) scanMenu.hidePopover();
+  prices.scanning(false);
+  sounds?.close();
   clearInterval(cleanupMonitor);
   cleanupMonitor=null;
   currentRead?.abort();
@@ -533,6 +695,7 @@ function close() {
   readerCheck++;
   phoneHost.stop();
   cam.stop();
+  binderScan.clear();
   for(const row of batch) releasePhoto(row);
   inspecting=selected=correction=null;
   sources.clear();
@@ -590,16 +753,20 @@ async function prepareReader() {
     if(cam.active) cue("wait","spinner fa-spin","Checking saved photos…");
   }
 }
-function open({status,binder,tags,save,count,phone=false}) {
+function open({status,binder,tags,filterTags:filters=[],save,count,phone=false}) {
   if(modal.open) return;
   onSave=save;
   onCount=count;
   if(!defaults || !batch.length) {
-    defaults={status:statuses[status],binder:inv.binders[binder]?.name||"Unsorted",
-      tags:[...tags],finish:defaults?.finish||"Regular",qty:1};
+    defaults={status:statuses[status],binder,
+      tags:[...tags],finish:"Auto",qty:1};
+    wishScope=status===2 && binder===-1;
+    filterTags=[...filters];
   }
   modal.showModal();
   monitorCleanup();
+  prices.scanning(true);
+  sounds?.open();
   // Build the index while the user is positioning their first card.
   prepareReader();
   if(phone) startPhone(); else connect();
@@ -673,7 +840,7 @@ window.scannerPicker={
       selectCard(card);
       return;
     }
-    Object.assign(row,{card,edited:true,candidates:[card,...row.candidates.filter(p=>p.uid!==card.uid)],
+    Object.assign(row,{card,edited:true,corrected:true,candidates:[card,...row.candidates.filter(p=>p.uid!==card.uid)],
       state:"ready",finish:finishOf(row),reason:"",finishWarning:"",retryPhoto:null});
     refreshRepeats();draw();
     toast("Changed to "+card.name);
@@ -685,6 +852,8 @@ window.scannerPicker={
 }
 const actions={
   close,source,settings,undo,commit,dismiss,closeAll:close,zoom:showZoom,
+  playTier:b=>sounds?.preview(+b.dataset.level),
+  sample:b=>sounds?.preview(+b.dataset.level,b.form.elements.scanVolume.valueAsNumber),
   phone(){if(!phoneHost.active) startPhone();else toast("Use the phone controls in the camera panel.");},
   size(){
     const on=modal.classList.toggle("maxed"), b=$("#size");
@@ -710,17 +879,20 @@ const actions={
   device:b=>connect(b.dataset.device),
   edit:b=>edit(b.dataset.id?byId(b.dataset.id):head()),
   minus:()=>delta(-1),plus:()=>delta(1),
+  includeCopy(){
+    if(!editing?.card) return;
+    editing.includeUid=editing.skipped?printingKey(editing.card):null;
+    leaveEditor();draw();
+  },
   remove(){
-    releasePhoto(editing);
-    batch.splice(batch.indexOf(editing),1);
-    if(editing.edited) refreshRepeats();
+    discard(editing);
     leaveEditor();draw();
   },
   choose:b=>selectCard(sources.get(b.dataset.uid)),
-  all(){tab="All";list("all");},
+  all(){tab="All";list("finish");},
   review(){tab="Review";list("review");},
   tab(b){tab=b.dataset.tab;list(sheetMode);},
-  finish(){tab="All";list("finish");},
+  finish:commit,
   back(){sheet.close();},
   restart(){sheet.close();setPause(false);}
 };
@@ -745,7 +917,15 @@ root.addEventListener("error",e=>{
 },true);
 root.addEventListener("change",e=>{
   const el=e.target;
-  if(el.name==="status") el.form.elements.binder.disabled=el.value==="Wish list";
+  if(el.name==="status" && el.form?.id==="config") el.dataset.chosen="1";
+  if(el.name==="binder" && el.form.id==="config"){
+    const f=el.form.elements;
+    const d=inv.switchDefaults(+el.form.dataset.binder,Number(el.value),
+      slug(f.tags.value.split(",")),filterTags);
+    el.form.dataset.binder=d.binder;
+    if(!f.status.dataset.chosen && !wishScope) f.status.value=statuses[d.status];
+    f.tags.value=d.tags.join(", ");
+  }
   if(el.id==="finishChoice" && head()) {
     const r=head();
     r.finish=el.value;
@@ -776,11 +956,13 @@ sheet.addEventListener("submit",e=>{
   if(form.id==="config") {
     Object.assign(defaults,properties(form));
     compareArt=form.elements.compareArt.checked;
+    if(form.elements.scanSound) sounds.configure(form.elements.scanSound.checked,form.elements.scanVolume.valueAsNumber);
     refreshRepeats();
-    if(!compareArt) for(const row of batch) delete row.appearance;
+    if(!compareArt) for(const row of batch) if(!row.learning) delete row.appearance;
     cam.lens.requestResolution(form.elements.resolution.value);
     sheet.close();draw();toast("Settings applied to new scans");
   } else if(form.id==="editor" && selected && batch.includes(editing)) {
+    if(editing.card?.uid!==selected.uid) editing.corrected=true;
     Object.assign(editing,properties(form),{card:selected,reason:"",finishWarning:"",edited:true,state:"ready",retryPhoto:null});
     if(!editing.candidates.some(c=>c.uid===selected.uid)) editing.candidates.unshift(selected);
     refreshRepeats();
@@ -792,7 +974,7 @@ zoom.addEventListener("click",e=>{if(e.target===zoom || e.target.closest("[data-
 modal.addEventListener("cancel",e=>{e.preventDefault();close();});
 sheet.addEventListener("cancel",e=>{e.preventDefault();if(!saving) dismiss();});
 document.addEventListener("keydown",e=>{
-  if(!modal.open || sheet.open || zoom.open || picker.open || e.repeat || root.activeElement?.matches("input,select")) return;
+  if(!modal.open || saving || sheet.open || zoom.open || picker.open || e.repeat || root.activeElement?.matches("input,select")) return;
   if(!phoneHost.active && e.code==="Space" && !root.activeElement?.matches("button:focus-visible:not(#next)")) {
     e.preventDefault();
     if(!$("#next").disabled) actions.next();
@@ -808,45 +990,71 @@ document.addEventListener("visibilitychange",()=>{
   if(modal.open) setPause(document.hidden);
 });
 window.addEventListener("beforeunload",e=>{
-  if(batch.length) {e.preventDefault();e.returnValue=true;}
+  if(binderScan.counted().length) {e.preventDefault();e.returnValue=true;}
 });
 const canScan=()=>!phoneHost.active && modal.open && !document.hidden && !sheet.open && !picker.open && !zoom.open && !saving;
-cam.init({$,cue,controls,capture,recognize,canScan,toast,source});
+const binderScan=window.createBinderScan({$,base,cam,batch,printingKey,makeRow,releasePhoto,queuePhoto,draw,entry,edit,
+  cue,toast,controls,active:()=>modal.open});
+cam.init({$,cue,controls,capture,recognize,canScan,toast,source,
+  canWatch:()=>!cam.binder || !binderScan.busy(),readPage:binderScan.capture});
 let phoneBatch=0;
 function startPhone() {
   phoneBatch++;
   phoneHost.begin();
 }
 function phoneLatest() {
-  const top=head(), r=top?.phoneBatch===phoneBatch?top:null;
-  return {seq:r?.phoneSeq||0,name:r?.card?.name||"",code:r?.card?.code||"",no:r?.card?.no||"",
-    finish:r?finishOf(r):defaults?.finish,qty:sum(batch),ready:r?.state==="ready",
+  const page=cam.binder && binderScan.latest();
+  const mobilePage=page?.phoneBatch===phoneBatch?page:null;
+  const top=head(), r=!cam.binder && top?.phoneBatch===phoneBatch?top:null;
+  const q=pricing&&quoteFor(r);
+  return {batchValue,wishValue,wanted:r?.status==="Wish list",each:q?prices.priceText(q):"",vendor:q?.vendor||"",tier:q?prices.tier(q.cents):0,
+    binder:cam.binder,reading:binderScan.busy(),one:binderScan.one,visible:!!page && binderScan.visiblePage===page,
+    issue:cam.binder && binderScan.pageIssue?.phoneBatch===phoneBatch?binderScan.pageIssue:null,
+    page:mobilePage?{number:page.number,...binderScan.summary(page),marks:binderScan.marks(page),
+      pockets:binderScan.rowsFor(page).map(row=>({slot:row.slot,name:row.card?.name||"",code:row.card?.code||"",
+        no:row.card?.no||"",finish:finishOf(row),foilLabel:foilLabel(row.card),duplicate:!!row.duplicate,skipped:row.skipped}))}:null,
+    seq:mobilePage?.phoneSeq||r?.phoneSeq||0,name:r?.card?.name||"",code:r?.card?.code||"",no:r?.card?.no||"",
+    finish:r?finishOf(r):defaults?.finish,foilLabel:foilLabel(r?.card),qty:sum(binderScan.ready()),ready:r?.state==="ready",
     paused:!modal.open || saving || sheet.open || picker.open || zoom.open};
 }
-function phoneDelivery(event,blob) {
+async function phoneDelivery(event,blob) {
+  if(event.kind==="mode") {binderScan.mode(event.binder);return;}
+  if(event.kind==="unique") {if(binderScan.one!==event.one) $("#uniquePrinting").click();return;}
+  if(event.kind==="page") {
+    if(!cam.binder) binderScan.mode(true);
+    await binderScan.capture(blob,event.auto,{phoneBatch,phoneSeq:event.seq});
+    return;
+  }
   if(event.kind==="card") {
     const r=makeRow(URL.createObjectURL(blob));
     applyRead(r,event.result);
     r.phoneBatch=phoneBatch;r.phoneSeq=event.seq;
     batch.unshift(r);
     draw();
+    scanSound(r);
     if(r.card) cue("good","circle-check","Scanned",r.card.name+" · Ready");
     else cue("warn","camera","Photo received","Use Change card to identify it.");
     return;
   }
-  const r=head();
-  if(!r || r.phoneBatch!==phoneBatch || r.phoneSeq!==event.target) return;
-  if(event.kind==="undo") undo();
+  const page=binderScan.latest();
+  const match=page?.phoneBatch===phoneBatch && page.phoneSeq===event.target;
+  if(match && event.kind==="undo") return binderScan.undoPage(page);
+  const r=match?binderScan.rowsFor(page).find(row=>row.slot===event.slot):head();
+  if(!r || (!match && (r.phoneBatch!==phoneBatch || r.phoneSeq!==event.target))) return;
+  if(event.kind==="undo") return undo();
+  if(event.kind==="include" && match && r.card) {
+    r.includeUid=event.include?printingKey(r.card):null;draw();return;
+  }
   if(event.kind==="replace") {
     const card=event.card;
-    Object.assign(r,{card,edited:true,state:"ready",finish:finishOf(r),reason:"",finishWarning:"",
+    Object.assign(r,{card,edited:true,corrected:true,state:"ready",finish:finishOf(r),reason:"",finishWarning:"",
       candidates:[card,...r.candidates.filter(c=>c.uid!==card.uid)]});
-    refreshRepeats();draw();cue("good","circle-check","Card changed",card.name);
+    refreshRepeats();draw();if(!match) cue("good","circle-check","Card changed",card.name);
   }
   if(event.kind==="finish" && r.card && finishes.includes(event.finish)) {
     r.finish=event.finish;r.finishWarning="";r.reason="";draw();
   }
 }
 const phoneHost=window.createPhoneHost?.({$,base,cam,cue,draw,latest:phoneLatest,deliver:phoneDelivery,connect,toast}) || {active:false,stop(){}};
-window.catalogueScanner={open};
+window.catalogueScanner={open,previewSound:sounds?.master?level=>sounds.preview(level):null};
 })();

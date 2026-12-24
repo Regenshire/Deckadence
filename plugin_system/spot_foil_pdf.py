@@ -13,6 +13,7 @@ from pypdf.generic import (ArrayObject, BooleanObject, ContentStream, DecodedStr
                            DictionaryObject, FloatObject, NameObject, NumberObject,
                            TextStringObject)
 
+from db.database import catalogue_scope_uses_original
 from .card_spot_foil import ensure_schema, read_record
 from .foil_workflows import PRESETS, validate_options, normalize_display_color, resolve_export_workflow
 from .finishing_effects import needs_backdrop, composite_overlay
@@ -231,6 +232,8 @@ class SpotFoilPdfJob:
             with closing(self.get_connection()) as conn, conn:
                 ensure_schema(conn)
                 row = read_record(conn, key)
+                if row and catalogue_scope_uses_original(conn, key[0]):
+                    row = None
             record = None
             if row:
                 # Legacy per-card printer metadata is deliberately ignored.

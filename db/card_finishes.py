@@ -1,10 +1,49 @@
 # *** CARD FINISHES - Identify Normal, Foil, and Etched Cards ***
+from functools import lru_cache
 import json
 import logging
 import os
 from contextlib import closing
 
 from paths import SCRYFALL_DEFAULT_CARDS_PATH
+
+
+# Only a known single finish can supersede the Regular default. Some
+# "surgefoil" promos also exist as nonfoil, so retain multi-finish records.
+@lru_cache(maxsize=1)
+def _printing_indexes(source, snapshot, source_stamp, snapshot_stamp):
+    from scanner.metadata import load
+    records = load(source, snapshot)
+    single = {sid: choices[0] if len(choices) == 1 else "multiple"
+              for sid, (choices, _) in records.items() if choices}
+    return single, records
+
+
+def _indexes():
+    """Reuse the scanner's indexed local download until either file changes."""
+    from scanner.metadata import _paths, _stamp
+    source, snapshot = _paths()
+    try:
+        return _printing_indexes(source, snapshot, tuple(_stamp(source)), tuple(_stamp(snapshot)))
+    except OSError:
+        return {}, {}
+
+
+def printing_finishes():
+    return _indexes()[0]
+
+
+def printing_metadata():
+    """All supported finishes and printed names, keyed by Scryfall ID."""
+    return _indexes()[1]
+
+
+def automatic_finish(index, sid, surge=False):
+    """Return a catalogue finish for a printing that cannot be Regular."""
+    only = index.get(sid)
+    if only == "foil" or (not only and surge):
+        return 1
+    return 2 if only == "etched" else 0
 
 
 def backfill_finish_metadata():

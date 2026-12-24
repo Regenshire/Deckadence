@@ -5,7 +5,50 @@ const base=location.pathname, saved="deckadence.phone.session";
 let key="", live=false, video=false, active=false, last={}, shown=null, locked=true, photoFallback=false;
 let sending=false, upload=null, waiting=0, timer, frames, session=0, toastTimer, statusVersion=0;
 const requests=new Set();
-let lastContact=0;
+let lastContact=0,slot=0;
+function selectedPocket() {
+  return last.page?.pockets.find(row=>row.slot===slot);
+}
+function displayPage(){
+  const page=last.page;
+  if(!selectedPocket()) slot=page?.pockets[0]?.slot||0;
+  const area=$("#phonePockets");
+  const key=JSON.stringify([page,last.one,slot,cam.binder]);
+  if(area.dataset.key===key) return;
+  area.dataset.key=key;
+  area.replaceChildren();
+  if(!cam.binder) return;
+  if(page) {
+    const list=document.createElement("div");
+    list.className="phone-slots";
+    for(const r of page.pockets) {
+      const button=document.createElement("button");
+      button.textContent=r.slot;
+      button.title=r.name||"Card "+r.slot;
+      button.dataset.state=page.marks.find(m=>m.slot===r.slot)?.state||"";
+      button.setAttribute("aria-pressed",String(r.slot===slot));
+      button.onclick=()=>{slot=r.slot;display(last);controls();};
+      list.append(button);
+    }
+    area.append(list);
+    const chosen=list.querySelector('[aria-pressed=true]');
+    if(chosen) list.scrollLeft=chosen.offsetLeft-list.clientWidth/2;
+    const row=selectedPocket();
+    if(row?.duplicate && last.one) {
+      const copy=document.createElement("button");
+      copy.className="plain copy";
+      copy.textContent=row.skipped?"Count this copy":"Skip this copy";
+      copy.onclick=()=>change("include",null,{include:row.skipped});
+      area.append(copy);
+    }
+  }
+  const once=document.createElement("button");
+  once.className="plain once";once.setAttribute("role","switch");
+  once.setAttribute("aria-checked",String(!!last.one));
+  once.innerHTML='Count each printing once<span class="switch-track"></span>';
+  once.onclick=()=>change("unique",null,{one:!last.one});
+  area.append(once);
+}
 const set=(sel,value)=>{$(sel).textContent=value;};
 const nonce=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,"0")).join("");
 function remember(value) {
@@ -43,30 +86,44 @@ function cue(tone,icon,what,hint="") {
 }
 function controls(){
   const showing=video && cam.connected;
+  const busy=locked || sending || !!upload || !!waiting || !!last.reading;
+  $("#modeCard").disabled=$("#modeBinder").disabled=busy;
+  $("#modeCard").setAttribute("aria-pressed",String(!cam.binder));
+  $("#modeBinder").setAttribute("aria-pressed",String(!!cam.binder));
+
+  $("#phonePockets").hidden=!cam.binder;
+  for(const button of $("#phonePockets").querySelectorAll(".once,.copy")) button.disabled=busy;
   $("#stage").hidden=!showing;
   $(".camera-bar").hidden=cam.adjusting;
   $("#calibration").hidden=!cam.adjusting || !showing;
   $("#quality").hidden=$("#align").hidden=$("#rotate").hidden=$("#magnification").hidden=!cam.active || cam.adjusting;
+  if(cam.binder) $("#align").hidden=true;
   $("#photoMode").hidden=showing;
   $("#switchMode").hidden=!live;
   set("#switchMode",video?"Take a photo":"Use live camera");
   set("#photoTitle",video?"Use the rear camera":photoFallback?"Use photo mode":"Take a card photo");
   set("#photoText",photoFallback?"This browser has no live camera access. Take a photo here or open the secure link in a camera-enabled browser.":video?"Allow camera access when prompted. The guide streams to your paired computer.":"Fill the frame with one card. Keep its name and the small number at the bottom in view.");
+  if(cam.binder && !showing) {
+    set("#photoTitle",video?"Use the rear camera":"Take a binder photo");
+    set("#photoText",video?"Point at any group of cards and pause briefly.":"Photograph any part of the binder. Keep the cards you want fully visible.");
+  }
   if(!$("#source .cut")) $("#source").innerHTML='<i class="fa-solid fa-camera-rotate"></i><span class="cut">Camera</span>';
   $("#pause").hidden=!video || !cam.active;
   $("#pause").setAttribute("aria-checked",String(cam.automatic));
   if(!$("#pause .switch-track")) $("#pause").innerHTML='<span class="switch-track"></span>Auto';
-  $("#undoLast").disabled=locked || sending || !!waiting || !last.seq;
+  $("#undoLast").disabled=busy || !last.seq;
   $("#leave").disabled=!!waiting || sending;
   set("#leave",waiting?"Syncing…":"Disconnect");
-  if(!$("#undoLast i")) $("#undoLast").innerHTML='<i class="fa-solid fa-rotate-left"></i> Undo';
+  $("#undoLast").title=cam.binder?"Undo page":"Undo last scan";
+  $("#undoLast").setAttribute("aria-label",$("#undoLast").title);
+  $("#undoLast").innerHTML='<i class="fa-solid fa-rotate-left"></i> Undo';
   $("#finishPick").disabled=$("#changeCard").disabled=$("#undoLast").disabled;
-  $("#changeCard").hidden=!last.seq;
-  $("#next").disabled=locked || sending || !!upload || !!waiting || (showing && !cam.active) || cam.adjusting;
+  $("#changeCard").hidden=!last.seq || (!!cam.binder && !selectedPocket());
+  $("#next").disabled=busy || (showing && !cam.active) || cam.adjusting;
   $("#pause").disabled=sending || cam.adjusting;
   $("#switchMode").disabled=sending || !!upload;
   $("#retry").hidden=!upload || sending;
-  const label=sending?"Sending…":waiting?"Saving…":!video?"Take photo":!showing?"Start camera":cam.actionLabel();
+  const label=sending?"Sending…":last.reading?"Reading page…":waiting?"Saving…":!video?"Take photo":!showing?"Start camera":cam.actionLabel();
   set("#next",label);
 }
 function source() {
@@ -80,15 +137,48 @@ function source() {
   $("#devices").showModal();
 }
 function display(record) {
+  if(last.seq!==record?.seq) slot=0;
+  if(video && record?.issue?.auto && record.issue.phoneSeq!==last.issue?.phoneSeq) {
+    cam.retryPage(record.issue.reason==="empty"?1300:2200);
+  }
   last=record||{};
+  if(cam.binder!==!!last.binder) {
+    cam.setBinder(!!last.binder);
+    clearPhoto();
+  }
+  displayPage();
+  if(cam.binder) {
+    cam.markCards(last.visible?last.page?.marks:[]);
+    if(!sending && !locked && !upload) {
+      const issue=last.issue?.reason;
+      set("#feedback",issue==="empty"?"No cards found. Bring the whole card into view.":issue==="error"?"Couldn’t read this view. Scan again.":
+        last.reading?"Reading cards…":last.visible?"Move to the next cards.":"Show cards and pause briefly.");
+    }
+  }
   const total=last.qty||0;
   set("#count",total+" "+(total===1?"card":"cards"));
+  set("#phoneBatchValue",last.batchValue?"Batch value "+last.batchValue:"");
+  set("#phoneWishValue",last.wishValue?"Wish list "+last.wishValue:"");
+  $("#phoneEach").classList.toggle("wish-price",!!last.wanted);
+  $("#phoneEach").hidden=!last.each;
+  $("#phoneEach").dataset.tier=last.tier||0;
+  set("#phoneEach",last.each?last.vendor+" · "+last.each+" each":"");
   set("#resultLabel",last.seq?(last.ready?"Ready in batch":"Photo saved"):"Last scan");
   set("#cardName",last.name||(last.seq?"No match":"No phone scans yet"));
   set("#edition",last.name?last.code+" · #"+last.no:(last.seq?"Use Change card on your computer.":"Cards appear on your computer."));
   $("#finishPick").hidden=!last.seq || !last.name;
   if($("#changeDialog").open && editSeq!==last.seq) $("#changeDialog").close();
-  if(document.activeElement!==$("#finishPick")) $("#finishPick").value=last.finish||"Regular";
+  const selected=selectedPocket();
+  if(cam.binder) {
+    const page=last.page;
+    set("#resultLabel",page?(last.issue?"Last page · ":"Page "+page.number+" · ")+page.text:"Binder Scan");
+    set("#cardName",selected?(slot+". "+(selected.name||({empty:"Empty pocket",working:"Identifying…"})[page.marks.find(m=>m.slot===slot)?.state]||"Choose card")):"Ready for a page");
+    set("#edition",selected?.name?selected.code+" #"+selected.no+(selected.skipped?" · Skipped":""):page?"Select a card to edit.":"Show any part of your binder.");
+    $("#finishPick").hidden=!selected?.name;
+  }
+  const foil=$("#finishPick option[value=Foil]"), label=selected?.foilLabel||last.foilLabel||"Foil";
+  if(foil.textContent!==label) foil.textContent=label;
+  if(document.activeElement!==$("#finishPick")) $("#finishPick").value=selected?.finish||last.finish||"Regular";
 }
 function connection(message,warn=false){
   set("#connection",message);
@@ -115,12 +205,20 @@ function end(message,keepPairing=false) {
   if($("#pin")) $("#pin").value="";
   set("#loginError",message+(discarded?" The pending photo was cleared.":""));
 }
+let beat=0;
+function checkDelivery() {
+  clearTimeout(timer);
+  const id=session;
+  beat++;
+  timer=setTimeout(()=>heartbeat(id),80);
+}
 async function heartbeat(id) {
   if(id!==session || !active) return;
+  const token=++beat;
   try {
     const before=statusVersion;
     const data=await call("state");
-    if(id!==session) return;
+    if(id!==session || token!==beat) return;
     lastContact=Date.now();
     if(before===statusVersion) {
       if(waiting && !data.waiting) waiting=0;
@@ -131,18 +229,18 @@ async function heartbeat(id) {
       if(locked!==was) {
         cam.pause(locked || document.hidden);
         if(locked) set("#feedback","Return to the scanner on your computer.");
-        else if(!upload) set("#feedback",video && cam.active?"Hold a card still":"Ready");
+        else if(!upload) set("#feedback",video && cam.active?(cam.binder?"Hold the page steady":"Hold a card still"):"Ready");
       }
       controls();
     }
   } catch(error) {
-    if(id!==session) return;
+    if(id!==session || token!==beat) return;
     if([403,410].includes(error.status)) return end("Pairing ended. Connect again on your computer.");
     // Match the server's two-minute idle limit if the listener went away.
     if(Date.now()-lastContact>=120000) return end("Connection expired. Pair again on the computer.");
     locked=true;cam.pause(true);connection("Reconnecting…",true);controls();
   }
-  if(active && id===session) timer=setTimeout(()=>heartbeat(id),waiting?320:880);
+  if(active && id===session && token===beat) timer=setTimeout(()=>heartbeat(id),waiting?100:last.reading?150:700);
 }
 function preview(id) {
   async function tick() {
@@ -185,10 +283,17 @@ async function send(item) {
       if(id!==session) return {};
       try {
         const response=await call("capture",item.photo,{"X-Capture-ID":item.id,
+          ...(item.binder?{"X-Binder":"1"}:{}),
           "X-Auto":item.auto?"1":"0","X-Held":item.held?"1":"0"});
         if(id!==session) return {};
         upload=null;statusVersion++;
         waiting=response.seq||0;
+        if(waiting) checkDelivery();
+        if(response.page) {
+          cue("wait","spinner fa-spin","Page sent");
+          set("#feedback","Reading cards on your computer…");
+          return response;
+        }
         if(video && !item.auto) cue(response.name?"good":"warn",response.name?"circle-check":"camera",response.name?"Scanned":"Photo saved");
         if(!video || !item.auto) set("#feedback",response.name?"Scanned · "+response.name:"Photo sent. Check it on your computer.");
         if(response.unavailable) set("#feedback","Reader offline. Photo sent to your computer.");
@@ -219,7 +324,18 @@ function recognize(photo,token){
 }
 // Keep all four edges visible while framing a card on a stand.
 $("#stage").after($("#calibration"));
-cam.init({$,phone:true,canWatch:()=>!upload && !waiting && !sending,toast,source,cue,controls,capture,recognize,canScan});
+cam.init({$,phone:true,canWatch:()=>!upload && !waiting && !sending && !last.reading,toast,source,cue,controls,capture,recognize,canScan,
+  readPage:(photo,auto)=>send({id:nonce(),photo,binder:true,auto})});
+$("#guide").addEventListener("click",event=>{
+  const card=event.target.closest("[data-slot]");
+  if(card && !cam.adjusting && $("#lens").hidden) {
+    slot=Number(card.dataset.slot);
+    display(last);controls();
+  }
+});
+$("#modeCard").onclick=()=>change("mode",null,{binder:false});
+$("#modeBinder").onclick=()=>change("mode",null,{binder:true});
+
 async function filePhoto(file) {
   if(!file || !active || upload) return;
   const id=session;
@@ -228,7 +344,8 @@ async function filePhoto(file) {
     image.src=src;
     await image.decode();
     if(id!==session) return;
-    const scale=Math.min(1,2880/Math.max(image.naturalWidth,image.naturalHeight));
+    const scale=Math.min(1,(cam.binder?3840:2880)/Math.max(image.naturalWidth,image.naturalHeight),
+      Math.sqrt(11990000/(image.naturalWidth*image.naturalHeight)));
     const canvas=document.createElement("canvas");
     canvas.width=Math.max(1,Math.round(image.naturalWidth*scale));canvas.height=Math.max(1,Math.round(image.naturalHeight*scale));
     canvas.getContext("2d",{alpha:false}).drawImage(image,0,0,canvas.width,canvas.height);
@@ -238,7 +355,7 @@ async function filePhoto(file) {
     if(shown) URL.revokeObjectURL(shown);
     shown=URL.createObjectURL(photo);
     $("#photo").src=shown;$("#photo").hidden=false;$("#photoStart").hidden=true;
-    await send({id:nonce(),photo,auto:false});
+    await send({id:nonce(),photo,auto:false,binder:cam.binder});
   } catch {toast("Could not open that photo. Try a JPEG or PNG.");}
   finally {URL.revokeObjectURL(src);$("#file").value="";}
 }
@@ -284,23 +401,31 @@ async function search() {
 }
 $("#changeCard").onclick=()=>{
   editSeq=last.seq;
-  $("#query").value=last.name||"";
+  $("#query").value=selectedPocket()?.name||last.name||"";
   $("#changeDialog").showModal();
   $("#query").focus();$("#query").select();
-  if(last.name) search();else set("#searchInfo","Enter the card name to search.");
+  if($("#query").value) search();else set("#searchInfo","Enter the card name to search.");
 };
 $("#query").oninput=()=>{clearTimeout(typeTimer);searchVersion++;typeTimer=setTimeout(search,350);};
 $("#searchForm").onsubmit=e=>{e.preventDefault();search();};
 $("#cancelEdit").onclick=()=>$("#changeDialog").close();
 $("#changeDialog").onclose=()=>{searchVersion++;clearTimeout(typeTimer);$("#matches").replaceChildren();};
-async function change(kind,uid) {
-  if(!last.seq || waiting) return;
-  statusVersion++;
-  waiting=last.seq;controls();
+async function change(kind,uid,extra={}) {
+  if((!last.seq && kind!=="mode" && kind!=="unique") || waiting || last.reading) return;
+  const id=session;
+  statusVersion++;beat++;clearTimeout(timer);
+  waiting=last.seq||-1;controls();
   try {
-    await call("action",{kind,uid,seq:last.seq,finish:$("#finishPick").value});
-    toast(kind==="undo"?"Removed last scan":kind==="replace"?"Card changed":"Finish updated");
-  } catch {waiting=0;controls();toast("The scan changed. Check the desktop batch.");}
+    await call("action",{kind,uid,slot,...extra,seq:last.seq,finish:$("#finishPick").value});
+    if(id!==session || !active) return;
+    if(kind==="undo") clearPhoto();
+    if(["undo","replace","finish"].includes(kind)) toast(kind==="undo"?"Removed last scan":kind==="replace"?"Card changed":"Finish updated");
+  } catch {
+    if(id!==session || !active) return;
+    waiting=0;controls();toast("The scan changed. Check the desktop batch.");
+  } finally {
+    if(id===session && active) checkDelivery();
+  }
 }
 $("#undoLast").onclick=()=>change("undo");
 $("#finishPick").onchange=()=>change("finish");
@@ -308,7 +433,7 @@ $("#leave").onclick=async()=>{
   if(waiting || sending) return;
   if(upload && !window.confirm("This photo has not reached the computer. Discard it and disconnect?")) return;
   upload=null;
-  clearTimeout(timer);clearTimeout(frames);cam.stop();
+  clearTimeout(timer);clearTimeout(frames);cam.stop();clearPhoto();
   try {await call("leave");} catch {}
   end("Disconnected. Your batch stays on the computer.");
 };

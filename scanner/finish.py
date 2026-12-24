@@ -75,3 +75,95 @@ def finish_evidence(result, crop, alternate=None):
     if info["separator"]:
         return dict(info, status="review", reason="multiple_premium_treatments")
     return dict(info, reason="no_separator")
+
+
+def camera_separator(image):
+    """Locate the set/language separator in a native, upright camera view.
+
+    Sleeves and loose framing move the footer. Find a row of set letters,
+    a smaller isolated mark and two language letters on one baseline.
+    Measure the mark relative to the letters, independent of the zoom.
+    """
+    h, w = image.shape[:2]
+    if w < 260 or h < 360:
+        return None
+    scale = 820 / w
+    roi = image[round(h * .76):round(h * .993), :round(w * .42)]
+    gray = cv.cvtColor(roi, cv.COLOR_BGR2GRAY)
+    if w != 820:
+        gray = cv.resize(gray, None, fx=scale, fy=scale,
+                         interpolation=cv.INTER_CUBIC if scale > 1 else cv.INTER_AREA)
+    # Remove slowly varying glare from clear plastic without erasing the ink.
+    bright = cv.subtract(gray, cv.GaussianBlur(gray, (0, 0), 6))
+    readings = set()
+    for threshold in (36, 59, 24, 85):
+        _, labels, stats, centers = cv.connectedComponentsWithStats(np.uint8(bright > threshold))
+        x, y, width, height, area = stats.T
+        cx, cy = centers.T
+        chars = np.flatnonzero((height >= 7) & (height <= 22) & (width >= 2) &
+                               (width <= 22) & (area >= 13))
+        marks = np.flatnonzero((cx > 65) & (cx < 260) & (height >= 3) & (height <= 17) &
+                               (width >= 3) & (width <= 19) & (area >= 6) &
+                               (width >= .7 * height) & (width <= 1.39 * height))
+        for k in marks:
+            # Keep the nearest three glyphs to the left and two to the right.
+            dx = cx[chars] - cx[k]
+            near = chars[(np.abs(cy[chars] - cy[k]) < height[chars] * .48) & (np.abs(dx) < 78)]
+            if len(near) < 5:
+                continue
+            near = near[np.argsort(cx[near])]
+            left, right = near[cx[near] < cx[k]], near[cx[near] > cx[k]]
+            if len(left) < 3 or len(right) < 2:
+                continue
+            letters = np.r_[left[-3:], right[:2]]
+            size = np.median(height[letters])
+            if min(height[letters]) < .72 * size or max(height[letters]) > 1.3 * size:
+                continue
+            pitch = (cx[letters] - cx[k]) / size
+            if max(abs(pitch - [-3.42, -2.38, -1.29, 1.16, 2.16])) > .58:
+                continue
+            if min(-pitch[2], pitch[3]) < .92 or max(-pitch[2], pitch[3]) > 1.72:
+                continue
+            if min(x[k] - x[left[-1]] - width[left[-1]], x[right[0]] - x[k] - width[k]) < .11 * size:
+                continue
+            if abs(cy[k] - (cy[right[0]] + cy[left[-1]]) / 2) > size * .23:
+                continue
+            # There should be a collector line above the set code, not a
+            # bright symbol inside artwork, the artist credit or a mana cost.
+            above = chars[(cy[k] - cy[chars] > .97 * size) & (cy[k] - cy[chars] < 2.0 * size)
+                          & (cx[chars] > cx[k] - 4.5 * size) & (cx[chars] < cx[k] + 2.2 * size)]
+            if len(above) < 2:
+                continue
+            if max(width[k], height[k]) <= .55 * size:
+                readings.add("bullet")
+            elif (.64 * size <= min(width[k], height[k]) and max(width[k], height[k]) <= 1.12 * size
+                  and .34 <= area[k] / (width[k] * height[k]) <= .78):
+                mark = labels[y[k]:y[k]+height[k], x[k]:x[k]+width[k]] == k
+                # A five-point star has a narrow tip, a broad crossbar
+                # above the middle, and a filled center.
+                upper = mark[:max(1, height[k] // 4)]
+                middle = mark[height[k] // 4:(height[k] + 1) // 2]
+                if (upper.mean() < .54 and middle.sum(axis=1).max() >= width[k] * .79
+                        and mark[height[k] // 2, width[k] // 2]):
+                    readings.add("star")
+    return next(iter(readings)) if len(readings) == 1 else None
+
+
+def camera_finish(result, upright):
+    """Read the physical copy after either visual matching or OCR."""
+    if not result.get("candidates"):
+        return
+    mark = camera_separator(upright)
+    if mark is None:
+        return
+    # The printed separator belongs to the camera image. Never copy a
+    # treatment from the reference artwork, which may show another finish.
+    choices = result["candidates"][0].get("finishes") or ()
+    if mark == "star":
+        detected = "etched" if "etched" in choices and "foil" not in choices else "foil"
+    else:
+        detected = "nonfoil"
+    if choices and detected not in choices:
+        return
+    result["finish"] = dict(status="suggested", reason="camera_separator", separator=mark,
+                            finish=detected, allowed=choices)

@@ -8,27 +8,11 @@ from argparse import ArgumentParser
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import os
-import re
 import time
 
 import numpy as np
-from PIL import Image
 
-PATTERN = re.compile(r"^([0-9a-f-]{36})_(?:single|front)_.+\.(?:jpg|jpeg|png)$", re.I)
-
-
-def patch(path):
-    try:
-        with Image.open(path) as im:
-            if min(im.size) < 100 or im.width * im.height > 16000000:
-                return None
-            im.draft("RGB", (84, 117))
-            # Matches the illustration window used at inference.
-            w, h = im.size
-            crop = im.crop((round(.08*w), round(.115*h), round(.92*w), round(.547*h)))
-            return np.asarray(crop.convert("RGB").resize((48, 48), Image.Resampling.BILINEAR))
-    except (OSError, ValueError, Image.DecompressionBombError):
-        return None
+from .samples import PATTERN, patch, title_patch
 
 
 def prepare(folder, workers):
@@ -47,7 +31,7 @@ def prepare(folder, workers):
 
 def titles(database, font_file):
     """Build synthetic name strips for the entire library, regardless of cached art."""
-    from PIL import ImageDraw, ImageFont
+    from PIL import ImageFont
     import sqlite3
     from contextlib import closing
 
@@ -57,14 +41,9 @@ def titles(database, font_file):
                  if value for name in value.split(" // ") if 3 <= len(name) <= 70}
     keys, images = [], []
     for name in sorted(names):
-        x,y,r,b = font.getbbox(name)
-        if r <= x or b <= y:
+        tile = title_patch(font, name)
+        if tile is None:
             continue
-        line = Image.new("L", (r-x,b-y))
-        ImageDraw.Draw(line).text((-x,-y), name, font=font, fill=255)
-        line = line.resize((200,20), Image.Resampling.BILINEAR)
-        tile = np.zeros((32,224,1), np.uint8)
-        tile[6:26,12:212,0] = np.asarray(line)
         keys.append(name)
         images.append(tile)
     return np.array(keys), np.array(images)
@@ -166,6 +145,8 @@ def train(keys, images, output, epochs, batch):
     tmp = output.with_suffix(".tmp.npz")
     np.savez(tmp, **weights)
     os.replace(tmp, output)
+    from .models import record_training
+    record_training(output)
     print("Saved", output)
 
 

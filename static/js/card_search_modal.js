@@ -547,9 +547,12 @@
 
     function searchArtworkUrl(raw, fullSize = false) {
       const source = window.iMomirImageUrl ? window.iMomirImageUrl(raw) : raw;
-      if (!source || !fullSize) return source || "";
+      if (!source || (!fullSize && !config.originalArtwork)) return source || "";
       const url = new URL(source, location.href);
-      url.pathname = url.pathname.replace("/chaos-card-image-preview/", "/chaos-card-image/");
+      if (config.originalArtwork && url.origin === location.origin && url.pathname.startsWith("/chaos-card-image")) {
+        url.searchParams.set("original_art", "1");
+      }
+      if (fullSize) url.pathname = url.pathname.replace("/chaos-card-image-preview/", "/chaos-card-image/");
       return url.href;
     }
 

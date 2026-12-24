@@ -76,8 +76,12 @@ def family(code, number, label):
     number = str(number)
     if label == "list" and "-" in number:
         return tuple(number.split("-",1))
-    if (label in KINDS[1:3] and code.startswith("P") and number[-1:].lower() in {"p","s"}):
-        return code[1:],number[:-1]
+    if label in KINDS[1:3] and code.startswith("P"):
+        # Alternate-art promos can insert the stamp letter before a star
+        # (e.g. PWAR 150s★). Keep the star on its matching WAR printing.
+        base = number.removesuffix("★")
+        if base[-1:].lower() in {"p", "s"}:
+            return code[1:], base[:-1] + number[len(base):]
     return code,number
 
 

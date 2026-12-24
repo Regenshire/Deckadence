@@ -1592,6 +1592,26 @@ html[data-theme] .app-shell .settings-flat-screen .settings-category {
 .database-status-badge[data-tone="success"] { color: var(--theme-success, var(--text)); background: color-mix(in srgb, var(--theme-success, var(--accent)) 12%, var(--panel)); }
 .database-status-badge[data-tone="warning"] { color: var(--theme-warning, var(--text)); background: color-mix(in srgb, var(--theme-warning, var(--accent)) 12%, var(--panel)); }
 #section_card_database .database-body { padding: 22px; }
+
+#scannerDatabase { border-top: 1px solid var(--border); padding-top: 20px; }
+#scannerDatabase [hidden] { display: none; }
+.scanner-db-heading, .scanner-learning-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.scanner-db-heading { justify-content: space-between; margin-bottom: 18px; }
+.scanner-db-heading h3 { margin: 0; font-size: 1.05rem; }
+.scanner-db-heading i { margin-right: 6px; color: var(--muted); }
+#scannerDatabase .database-actions { margin-top: 10px; }
+#scannerDatabase .secondary-button { color: var(--text); background: var(--button); border: 1px solid var(--border); }
+#scannerDatabase .secondary-button:hover { background: var(--button-hover); }
+#scannerDatabase #scannerAvailable { color: var(--text); font-weight: 600; }
+#scannerDatabase #scannerProgress { margin-top: 5px; font-size: .82rem; }
+#scannerProgressBar { width: 100%; height: 7px; accent-color: var(--accent); }
+.scanner-option { margin-top: 17px; }
+.scanner-option label { display: flex; align-items: flex-start; gap: 9px; font-size: .88rem; font-weight: 600; line-height: 1.45; cursor: pointer; }
+.scanner-option input[type=checkbox] { margin: 2px 0 0; width: 16px; height: 16px; flex: none; accent-color: var(--accent); }
+.scanner-option p, .scanner-learning-actions { margin: 5px 0 0 25px; color: var(--muted); font-size: .79rem; line-height: 1.55; }
+#scannerForget { background: none; border: none; color: var(--text); padding: 4px 0; margin: 0; font: inherit; text-decoration: underline; cursor: pointer; }
+#scannerForget:disabled { display: none; }
+
 .database-summary { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 32px; }
 .database-stats { display: flex; flex-wrap: wrap; gap: 18px 28px; align-content: start; }
 .database-stat { display: grid; gap: 6px; min-width: 0; }

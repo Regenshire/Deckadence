@@ -6,8 +6,8 @@
 <meta name="theme-color" content="#10141d">
 <title>Phone scanner · Deckadence</title>
 <link rel="stylesheet" href="/static/vendor/fontawesome/css/all.min.css">
-<link rel="stylesheet" href="/static/scanner/scanner.css?v=6">
-<link rel="stylesheet" href="/static/scanner/phone.css?v=1">
+<link rel="stylesheet" href="/static/scanner/scanner.css?v=binder-1">
+<link rel="stylesheet" href="/static/scanner/phone.css?v=binder-1">
 </head>
 <body>
 <main>
@@ -32,7 +32,8 @@
     <p id="loginError" role="alert"></p>
   </section>
   <section id="session" hidden>
-    <div id="strip"><span id="connection" role="status">Connected</span><b id="count">0 cards</b></div>
+    <div id="strip"><span id="connection" role="status">Connected</span><div id="phoneCount"><b id="count">0 cards</b><span id="phoneBatchValue"></span><span id="phoneWishValue"></span></div></div>
+    {% include "_scanner_modes.html" %}
     <div id="workspace">
       {% include "_scanner_camera.html" %}
       <div id="photoMode" hidden>
@@ -46,11 +47,12 @@
       <div id="summary">
         <div class="info-bar"><span id="feedback" role="status">Ready</span><button class="plain" id="switchMode">Take a photo</button></div>
         <section id="result" aria-live="polite">
-          <div><small id="resultLabel">Last scan</small><strong id="cardName">No scans yet</strong><span id="edition">Cards appear on your computer.</span></div>
-          <select id="finishPick" aria-label="Finish" hidden><option>Regular</option><option>Foil</option><option>Etched</option></select>
+          <div><small id="resultLabel">Last scan</small><strong id="cardName">No scans yet</strong><b id="phoneEach" hidden></b><span id="edition">Cards appear on your computer.</span></div>
+          <select id="finishPick" aria-label="Finish" hidden><option>Regular</option><option value="Foil">Foil</option><option>Etched</option></select>
         </section>
+        <div id="phonePockets" hidden></div>
         <button id="retry" hidden>Retry sending photo</button>
-        <div class="foot"><span>Finish the batch on your computer.</span><button id="changeCard" class="plain" hidden>Change card</button></div>
+        <div class="foot"><span>Add cards on your computer.</span><button id="changeCard" class="plain" hidden>Change card</button></div>
       </div>
     </div>
   </section>
@@ -66,6 +68,6 @@
   <dialog id="devices"><form method="dialog"><h2>Camera</h2><div id="sources"></div><button>Cancel</button></form></dialog>
 </main>
 <script src="/static/scanner/lens.js?v=6"></script>
-<script src="/static/scanner/camera.js?v=6"></script>
-<script src="/static/scanner/phone.js?v=1"></script>
+<script src="/static/scanner/camera.js?v=binder-3"></script>
+<script src="/static/scanner/phone.js?v=binder-3"></script>
 </body></html>

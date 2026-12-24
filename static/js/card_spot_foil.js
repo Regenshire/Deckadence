@@ -855,7 +855,7 @@
   }
   window.addEventListener('finishing-view-settings',event=>{
     disableGlossOnView=Boolean(event.detail.disable_gloss_on_view);
-    document.querySelectorAll(hostSelector+','+viewImageSelector).forEach(host=>{
+    for(const root of viewRoots)root.querySelectorAll(hostSelector+','+viewImageSelector).forEach(host=>{
       const info=describe(host);if(info&&cache.has(keyFor(info.target)))applyRecord(host,cache.get(keyFor(info.target)));
     });
   });
@@ -873,7 +873,7 @@
     });
     // Lookup responses contain up to 200 finishes. Scan the page once for the
     // whole batch, rather than blocking every click with 200 full-page scans.
-    document.querySelectorAll(hostSelector+','+viewImageSelector).forEach(host => {
+    for(const root of viewRoots)root.querySelectorAll(hostSelector+','+viewImageSelector).forEach(host => {
       const info = describe(host);
       if (info && updates.has(keyFor(info.target))) applyRecord(host, updates.get(keyFor(info.target)));
     });
@@ -1337,6 +1337,7 @@
     dialog.querySelectorAll("[data-spot-view]").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.spotView === view)));
   }
   window.DeckadenceCardFinishing = {
+    watch,
     canOpen: host => Boolean(host && describe(host)),
     open: openEditor,
   };
@@ -2146,16 +2147,19 @@
   });
   channel?.addEventListener("message", event => {
     if (event.data?.scope !== scopeToken || !event.data?.target) return;
-    cache.delete(keyFor(event.data.target)); enhance();
+    cache.delete(keyFor(event.data.target)); for(const root of viewRoots)enhance(root);
   });
   document.addEventListener("imomir:card-image-refreshed", event => {
     if (dialog.open && event.detail?.cardUuid === current?.target.card_uuid && event.detail.imageChanged) {
       current.artworkChanged = true; ready = false; controls(); message("", true);
     }
   });
-  function start() {
-    enhance();
-    document.addEventListener('error',event=>{
+  const viewRoots = new Set();
+  function watch(root = document) {
+    if(viewRoots.has(root))return;
+    viewRoots.add(root);
+    enhance(root);
+    root.addEventListener('error',event=>{
       const img=event.target;
       if(!img.matches?.('img[data-finishing-baked]'))return;
       const host=img.matches(viewImageSelector)?img:img.closest(hostSelector),info=host&&describe(host);
@@ -2175,8 +2179,8 @@
         } else for (const node of record.addedNodes) if (node.nodeType === 1) enhance(node);
       }
       changed.forEach(enhanceHost);
-    }).observe(document.body, {childList: true, subtree: true, attributes: true,
+    }).observe(root === document ? document.body : root, {childList: true, subtree: true, attributes: true,
       attributeFilter: ["src", "data-card-uuid", "data-card-image-src", "data-card-flip-face", "data-finishing-card-uuid"]});
   }
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start, {once: true}); else start();
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => watch(), {once: true}); else watch();
 })();

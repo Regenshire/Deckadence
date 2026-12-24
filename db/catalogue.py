@@ -1,10 +1,14 @@
-"""Catalogue inventory. A row represents copies sharing a printing, finish and artwork."""
+"""Catalogue inventory. A row represents copies sharing a printing, finish, quality and artwork."""
 from contextlib import closing
 from datetime import datetime, timezone
 import json
 import re
 from uuid import uuid4
 
+from db import price_history
+from db.card_finishes import automatic_finish, printing_finishes
+from db.card_treatments import printing_treatments, scene_printings
+from db.market_prices import CARD_QUALITIES
 from db.database import (get_db_connection, ensure_isolation_storage_schema,
                          catalogue_printing_condition, clone_alternate_image_scope, get_custom_draft_digital_set_sql)
 
@@ -33,9 +37,20 @@ def ensure_schema():
                 quantity INTEGER NOT NULL CHECK(quantity > 0),
                 PRIMARY KEY (entry_id, deck_id)
             );
+            -- An empty destination holds copies without assigning a deck or set.
+            CREATE TABLE IF NOT EXISTS catalogue_reservations (
+                entry_id TEXT NOT NULL, set_code TEXT NOT NULL,
+                quantity INTEGER NOT NULL CHECK(quantity > 0),
+                PRIMARY KEY (entry_id, set_code)
+            );
+            CREATE INDEX IF NOT EXISTS catalogue_reserved_set ON catalogue_reservations(set_code);
         """)
+        price_history.ensure_schema(db)
         db.execute("BEGIN IMMEDIATE")
-        if "upgrade" in {col[1] for col in db.execute("PRAGMA table_info(catalogue_entries)")}:
+        columns = {col[1] for col in db.execute("PRAGMA table_info(catalogue_entries)")}
+        if "quality" not in columns:
+            db.execute("ALTER TABLE catalogue_entries ADD COLUMN quality TEXT NOT NULL DEFAULT 'NM'")
+        if "upgrade" in columns:
             # Availability now follows assignments. Preserve the existing binder indexes
             # and invalidate old open tabs so they cannot overwrite the new settings.
             names = json.loads(db.execute("SELECT binders FROM catalogue_state").fetchone()[0])
@@ -66,6 +81,22 @@ def _decks(db):
         "SELECT deck_id, deck_name FROM decks WHERE status='active'")}
 
 
+def _sets(db):
+    return {code: (name or code, kind == "custom", icon) for code, name, kind, icon in
+            db.execute("SELECT set_code, set_name, set_type, local_icon_svg_path FROM sets WHERE set_code <> ''")}
+
+
+def _reservations(db):
+    result = {}
+    for key, code, count in db.execute("SELECT entry_id, set_code, quantity FROM catalogue_reservations"):
+        row = result.setdefault(key, {"unavailable": 0, "setAssign": {}})
+        if code:
+            row["setAssign"][code] = count
+        else:
+            row["unavailable"] = count
+    return result
+
+
 def _cards(db, ids=None):
     # One row per distinct printing. No card images or per-entry gameplay queries.
     if ids is None:
@@ -76,17 +107,28 @@ def _cards(db, ids=None):
     else:
         source = "SELECT value AS card_uuid FROM json_each(?)"
         args = (json.dumps(sorted(ids)),)
-    return [tuple(r) for r in db.execute(f"""
+    finishes = printing_finishes()
+    scenes = scene_printings(db)
+    rows = db.execute(f"""
         SELECT wanted.card_uuid, p.oracle_id, c.card_name, c.set_code, c.collector_number,
                c.rarity, c.type_line, c.mana_cost, c.mana_value, c.color_identity_json,
                s.set_name, s.local_icon_svg_path, g.oracle_text,
-               {get_custom_draft_digital_set_sql('c.set_code', card_name_sql='c.card_name')}
+               {get_custom_draft_digital_set_sql('c.set_code', card_name_sql='c.card_name')},
+               c.is_dual_faced, instr(c.promo_types_json, '"surgefoil"')>0, c.scryfall_id,
+               c.layout, c.border_color, c.is_full_art, c.frame_effects_json, c.promo_types_json
         FROM ({source}) AS wanted
         LEFT JOIN chaos_cards c ON c.card_uuid=wanted.card_uuid
         LEFT JOIN sets s ON s.set_code=c.set_code
         LEFT JOIN card_gameplay_printings p ON p.scryfall_id=c.scryfall_id
         LEFT JOIN card_gameplay g ON g.oracle_id=p.oracle_id
-    """, args)]
+    """, args)
+    cards = []
+    for row in rows:
+        *info, surge, sid, layout, border, full_art, effects, promos = row
+        styles, foils = printing_treatments(scenes, info[0], info[3], info[4], layout, border,
+                                           full_art, effects, promos)
+        cards.append((*info, surge, automatic_finish(finishes, sid, surge), sid, styles, foils))
+    return cards
 
 
 def matching_printings(uuids, status):
@@ -110,7 +152,7 @@ def artwork():
             FROM alternate_image_isolation a
             JOIN catalogue_entries e ON e.alternate_image_scope_id=a.image_scope_id
                                     AND e.card_uuid=a.card_uuid
-            WHERE e.removed=0 AND a.is_enabled=1 AND a.face_kind IN ('single','front')
+            WHERE e.removed=0 AND e.status=1 AND a.is_enabled=1 AND a.face_kind IN ('single','front')
             GROUP BY e.entry_id""")}
 
 
@@ -127,8 +169,10 @@ def snapshot():
                 for key, uid, qty, status, finish, binder, tags, position in db.execute("""
                     SELECT entry_id,card_uuid,quantity,status,finish,binder,tags,position
                     FROM catalogue_entries WHERE removed=0""")]
-        return dict(revision=state["revision"], binders=json.loads(state["binders"]),
-                    decks=decks, rows=rows, cards=_cards(db))
+        qualities = dict(db.execute("SELECT entry_id,quality FROM catalogue_entries WHERE removed=0 AND quality<>'NM'"))
+        return dict(revision=state["revision"], binders=json.loads(state["binders"]), qualities=qualities,
+                    decks=decks, rows=rows, cards=_cards(db), destinations=_sets(db),
+                    reservations=_reservations(db))
 
 
 def _strings(values, field):
@@ -145,7 +189,7 @@ def _integer(value, minimum, maximum):
     return type(value) is int and minimum <= value <= maximum
 
 
-def _validate(row, key, decks, binders):
+def _validate(row, key, decks, binders, destinations, previous):
     if (not isinstance(row, dict) or row.get("id") != key or
             not isinstance(row.get("uid"), str) or
             not _integer(row.get("qty"), 1, 9999) or
@@ -153,14 +197,26 @@ def _validate(row, key, decks, binders):
             not _integer(row.get("finish"), 0, 2) or
             not _integer(row.get("status"), 0, 2)):
         raise ValueError("Check the card, quantity, binder, status and finish.")
+    if row.get("quality", "NM") not in CARD_QUALITIES:
+        raise ValueError("Check the card quality.")
     _strings(row.get("tags"), "tag")
     assigned = row.get("assign")
     if (not isinstance(assigned, dict) or
             any(d not in decks or not _integer(n, 1, row["qty"]) for d, n in assigned.items())
             or sum(assigned.values()) > row["qty"]):
         raise ValueError("Check your assigned quantities and active decks.")
-    if row["status"] == 2 and (assigned or row["binder"] != -1):
-        raise ValueError("Wish list cards cannot be assigned to a deck or stored in a binder.")
+    # Older clients can edit tags or quantities without discarding reservations.
+    unavailable = row.get("unavailable", previous.get("unavailable", 0))
+    assigned_sets = row.get("setAssign", previous.get("setAssign", {}))
+    if (not _integer(unavailable, 0, row["qty"]) or not isinstance(assigned_sets, dict)
+            or any(not _integer(n, 1, row["qty"]) or
+                   (code not in destinations and n > previous.get("setAssign", {}).get(code, 0))
+                   for code, n in assigned_sets.items())
+            or sum(assigned.values()) + sum(assigned_sets.values()) + unavailable > row["qty"]):
+        raise ValueError("Check the set and the number of available copies.")
+    if row["status"] == 2 and (assigned or assigned_sets or unavailable):
+        raise ValueError("Only copies on hand can be reserved.")
+    return {**assigned_sets, **({"": unavailable} if unavailable else {})}
 
 
 def _scope(db, row):
@@ -177,6 +233,65 @@ def _scope(db, row):
     return scope
 
 
+def _add_copies(db, changes, decks, binders, destinations):
+    """Match normal additions against inventory inside the revision-checked write."""
+    def identity(uid, status, finish, binder, tags, quality):
+        return uid, status, finish or implicit.get(uid, 0), binder, quality, tuple(sorted(tag.casefold() for tag in tags))
+
+    for key, row in changes.items():
+        if not re.fullmatch("[0-9a-f]{32}", key):
+            raise ValueError("Invalid entry.")
+        held = _validate(row, key, decks, binders, destinations, {})
+        if row.get("splitFrom") or row["assign"] or held:
+            raise ValueError("Add new copies before assigning them.")
+    if db.execute("SELECT 1 FROM catalogue_entries WHERE entry_id IN "
+                  "(SELECT value FROM json_each(?)) LIMIT 1", (json.dumps(list(changes)),)).fetchone():
+        raise StaleCatalogue("This addition was already saved. Reload the catalogue.")
+
+    # Only active proxy artwork distinguishes otherwise identical additions.
+    printings = list({row["uid"] for row in changes.values()})
+    finishes = printing_finishes()
+    implicit = {uid: automatic_finish(finishes, sid, surge) for uid, sid, surge in db.execute("""
+        SELECT card_uuid, scryfall_id, instr(promo_types_json, '"surgefoil"')>0
+        FROM chaos_cards WHERE card_uuid IN (SELECT value FROM json_each(?))
+    """, (json.dumps(printings),))}
+    stock = {}
+    for key, uid, status, finish, binder, tags, qty, quality in db.execute("""
+        SELECT e.entry_id,e.card_uuid,e.status,e.finish,e.binder,e.tags,e.quantity,e.quality
+        FROM catalogue_entries e
+        WHERE e.removed=0 AND e.quantity<9999
+          AND e.card_uuid IN (SELECT value FROM json_each(?))
+          AND (e.status<>1 OR NOT EXISTS (
+              SELECT 1 FROM alternate_image_isolation a
+              WHERE a.image_scope_id=e.alternate_image_scope_id
+                AND a.card_uuid=e.card_uuid AND a.is_enabled=1))
+        ORDER BY e.position
+    """, (json.dumps(printings),)):
+        stock.setdefault(identity(uid, status, finish, binder, json.loads(tags), quality), (key, qty))
+
+    fresh, targets, quantities = {}, {}, {}
+    for source, row in changes.items():
+        match = identity(row["uid"], row["status"], row["finish"], row["binder"], row["tags"], row.get("quality", "NM"))
+        key, qty = stock.get(match, (source, 0))
+        if qty:
+            total = min(9999, qty + row["qty"])
+            quantities[key] = total
+            if key in fresh:
+                fresh[key]["qty"] = total
+            remaining = qty + row["qty"] - total
+        else:
+            remaining = row["qty"]
+        if remaining:
+            key = source
+            fresh[key] = dict(row, qty=remaining, finish=match[2])
+            quantities[key] = remaining
+        targets[source] = key
+        stock[match] = key, quantities[key]
+    db.executemany("UPDATE catalogue_entries SET quantity=? WHERE entry_id=?",
+                   ((qty, key) for key, qty in quantities.items() if key not in fresh))
+    return fresh, {"targets": targets, "quantities": quantities}
+
+
 def change(payload):
     """Save only edited entries. Retain removed scopes for the one-step Undo."""
     changes = payload.get("changes")
@@ -185,15 +300,60 @@ def change(payload):
     binders = payload.get("binders")
     if not isinstance(binders, list) or any(
             not isinstance(b, dict) or not isinstance(b.get("includeInUpgrades", True), bool)
+            or not isinstance(b.get("priceHistory", False), bool)
+            or b.get("historyInterval", "Week") not in price_history.INTERVALS
+            or not _integer(b.get("defaultStatus", 0), 0, 2)
+            or not _integer(b.get("defaultFinish", 0), 0, 2)
             for b in binders):
         raise ValueError("Check your binder settings.")
-    _strings([b.get("name") for b in binders], "binder")
-    binders = [{"name": b["name"], "includeInUpgrades": b.get("includeInUpgrades", True)}
-               for b in binders]
+    siblings = {}
+    checked = set()
+    for i, binder in enumerate(binders):
+        color = binder.get("iconColor", "")
+        if not isinstance(color, str) or (color and not re.fullmatch(r"#[0-9a-fA-F]{6}", color)):
+            raise ValueError("Choose an icon color.")
+        if "order" in binder and not _integer(binder["order"], 0, len(binders)-1):
+            raise ValueError("Check the binder order.")
+        icon = binder.get("icon", "")
+        if not isinstance(icon, str) or (icon and not re.fullmatch(r"set:[^\\/\r\n]+|svg:[A-Za-z0-9+/]+={0,2}", icon)):
+            raise ValueError("Choose a set symbol or an SVG icon.")
+        parent = binder.get("parent", -1)
+        if not _integer(parent, -1, len(binders)-1):
+            raise ValueError("Choose an existing parent binder.")
+        siblings.setdefault(parent, []).append(binder.get("name"))
+    for names in siblings.values():
+        _strings(names, "binder")
+    for i in range(len(binders)):
+        path = set()
+        while i != -1 and i not in checked:
+            if i in path:
+                raise ValueError("A binder cannot be moved inside itself or one of its folders.")
+            path.add(i)
+            i = binders[i].get("parent", -1)
+        checked.update(path)
+    binders = [{
+        "name": b["name"], "parent": b.get("parent", -1),
+        **({"icon": b["icon"]} if b.get("icon") else {}),
+        **({"iconColor": b["iconColor"]} if b.get("iconColor") else {}),
+        **({"order": b["order"]} if "order" in b else {}),
+        "includeInUpgrades": b.get("includeInUpgrades", True),
+        "priceHistory": b.get("priceHistory", False),
+        "historyInterval": b.get("historyInterval", "Week"),
+        "defaultStatus": b.get("defaultStatus", 0), "defaultFinish": b.get("defaultFinish", 0),
+        "defaultTags": _strings(b.get("defaultTags", []), "default tag"),
+    } for b in binders]
+    if any("," in tag for b in binders for tag in b["defaultTags"]):
+        raise ValueError("Separate tags with commas.")
     with closing(get_db_connection()) as db, db:
         db.execute("BEGIN IMMEDIATE")
         revision = _check_revision(db, payload.get("revision"))
+        history_before = price_history.before_edit(db)
         decks = _decks(db)
+        destinations = _sets(db)
+        reservations = _reservations(db)
+        merged = {}
+        if payload.get("add") is True:
+            changes, merged = _add_copies(db, changes, decks, binders, destinations)
         # An undo can resurrect only rows removed by the immediately previous transaction.
         fresh, positions = set(), {}
         for key, row in changes.items():
@@ -201,12 +361,13 @@ def change(payload):
                 raise ValueError("Invalid entry.")
             old = db.execute("SELECT * FROM catalogue_entries WHERE entry_id=?", (key,)).fetchone()
             db.execute("DELETE FROM catalogue_assignments WHERE entry_id=?", (key,))
+            db.execute("DELETE FROM catalogue_reservations WHERE entry_id=?", (key,))
             if row is None:
                 if not old or old["removed"]:
                     raise ValueError("This entry is no longer available.")
                 db.execute("UPDATE catalogue_entries SET removed=? WHERE entry_id=?", (revision+1, key))
                 continue
-            _validate(row, key, decks, binders)
+            held = _validate(row, key, decks, binders, destinations, reservations.get(key, {}))
             if old and old["card_uuid"] != row["uid"]:
                 raise ValueError("Use Change Printing to select another edition.")
             if not old:
@@ -216,23 +377,26 @@ def change(payload):
             scope = old["alternate_image_scope_id"] if old else _scope(db, row)
             db.execute("""
                 INSERT INTO catalogue_entries(entry_id,card_uuid,quantity,status,finish,binder,tags,
-                                              alternate_image_scope_id)
-                VALUES (?,?,?,?,?,?,?,?)
+                                              alternate_image_scope_id,quality)
+                VALUES (?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(entry_id) DO UPDATE SET quantity=excluded.quantity,status=excluded.status,
-                    finish=excluded.finish,binder=excluded.binder,tags=excluded.tags,removed=0""",
+                    finish=excluded.finish,binder=excluded.binder,tags=excluded.tags,quality=excluded.quality,removed=0""",
                        (key, row["uid"], row["qty"], row["status"], row["finish"], row["binder"],
-                        json.dumps(row["tags"]), scope))
+                        json.dumps(row["tags"]), scope, row.get("quality", old["quality"] if old else "NM")))
             if not old:
                 positions[key] = db.execute("SELECT last_insert_rowid()").fetchone()[0]
             db.executemany("INSERT INTO catalogue_assignments VALUES (?,?,?)",
                            [(key, int(d), qty) for d, qty in row["assign"].items()])
+            db.executemany("INSERT INTO catalogue_reservations VALUES (?,?,?)",
+                           [(key, code, qty) for code, qty in held.items()])
         db.execute("DELETE FROM catalogue_entries WHERE removed>0 AND removed<=?", (revision,))
         if db.execute("SELECT 1 FROM catalogue_entries WHERE removed=0 AND binder>=? LIMIT 1",
                       (len(binders),)).fetchone():
             raise ValueError("Move the entries out of this binder first.")
+        price_history.after_edit(db, history_before, binders)
         db.execute("UPDATE catalogue_state SET binders=?", (json.dumps(binders),))
         _advance(db)
-        return dict(revision=revision+1, cards=_cards(db, fresh), positions=positions)
+        return dict(revision=revision+1, cards=_cards(db, fresh), positions=positions, **merged)
 
 
 def change_printing(key, revision, uid):
@@ -249,7 +413,9 @@ def change_printing(key, revision, uid):
                            row[0].casefold() == row[1].casefold()):
             raise ValueError("Choose a printing of the same card.")
         db.execute("DELETE FROM catalogue_entries WHERE removed>0")
+        history_before = price_history.before_edit(db)
         db.execute("UPDATE catalogue_entries SET card_uuid=? WHERE entry_id=?", (uid, key))
+        price_history.after_edit(db, history_before)
         _advance(db)
         return dict(revision=revision+1, cards=_cards(db, {uid}), entry=key, uid=uid)
 

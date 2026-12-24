@@ -1,5 +1,6 @@
 """Local illustration retrieval. This suggests identity, never finish or printing."""
 from functools import lru_cache
+import hashlib
 from pathlib import Path
 
 import cv2 as cv
@@ -50,14 +51,29 @@ class Encoder:
                 raise ValueError("Unsupported illustration model")
             self.ids, self.vectors = data["ids"], data["vectors"]
             self.lookup = {str(uid):i for i,uid in enumerate(self.ids)}
+            self.faces = None
+            self.face_lookup = {}
+            if "printing_v1" in data and "printing_ids" in data:
+                from .details import LENGTH
+                ids = data["printing_ids"]
+                faces = data["printing_v1"]
+                if faces.shape == (len(ids),LENGTH) and faces.dtype == np.uint8:
+                    self.faces = faces
+                    self.face_lookup = {uid.decode("ascii"):i for i,uid in enumerate(ids)}
             self.layers = load_layers(data)
+            # New reference rows remain compatible across releases with the same weights.
+            digest = hashlib.sha256()
+            for weights, bias in self.layers:
+                digest.update(weights.tobytes())
+                digest.update(bias.tobytes())
+            self.fingerprint = digest.hexdigest()
 
     def encode(self, patches):
         features = forward(patches,self.layers)
         return features / np.maximum(np.linalg.norm(features, axis=1, keepdims=True), 1e-9)
 
     def appearance(self, photo):
-        """Compact descriptors for one tab's confirmed copies, never stored here."""
+        """Compact descriptors for repeat matching and optional local corrections."""
         h,w = photo.shape[:2]
         if min(h,w) < 100:
             return None
@@ -100,10 +116,15 @@ class Encoder:
         patches = [illustration(v) for v in views]
         if not patches or max(p.std() for p in patches) < 7:
             return []
-        scores = self.vectors @ self.encode(patches).T
-        peaks = scores.max(axis=1)
-        top = np.argsort(-peaks)[:count]
-        return [(str(self.ids[i]), float(peaks[i]), int(scores[i].argmax())) for i in top]
+        # Keep each reference sweep contiguous, including the reduction.
+        scores = self.encode(patches) @ self.vectors.T
+        peaks = scores.max(axis=0)
+        count = min(count,len(peaks))
+        if count <= 0:
+            return []
+        top = np.argpartition(peaks,-count)[-count:]
+        top = top[np.argsort(-peaks[top])]
+        return [(str(self.ids[i]), float(peaks[i]), int(scores[:,i].argmax())) for i in top]
 
 
 @lru_cache(maxsize=2)

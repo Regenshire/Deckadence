@@ -1,6 +1,6 @@
 # *** CARD PRICE CONTROLS - Provide Prices to the App ***
 from flask import jsonify, request
-from db.market_prices import lookup_card_prices, normalize_finish, summarize_card_prices, normalize_card_uuid
+from db.market_prices import CARD_QUALITIES, lookup_card_prices, normalize_finish, summarize_card_prices, normalize_card_uuid
 
 
 def register_card_price_routes(app, get_config=lambda: {}):
@@ -24,7 +24,11 @@ def register_card_price_routes(app, get_config=lambda: {}):
                 card = {"card_uuid": card}
             if not isinstance(card, dict) or not normalize_card_uuid(card.get("card_uuid")):
                 return jsonify(ok=False, message="Each card needs a valid printing UUID."), 400
-            normalized.append({"card_uuid": card["card_uuid"], "finish": normalize_finish(card.get("finish"))})
+            quality = card.get("quality", "NM")
+            if quality not in CARD_QUALITIES:
+                return jsonify(ok=False, message="Check the card quality."), 400
+            normalized.append({"card_uuid": card["card_uuid"], "finish": normalize_finish(card.get("finish")),
+                               "quality": quality})
         results = lookup_card_prices(normalized)
         return jsonify(ok=True, cards=results, totals=summarize_card_prices(results))
 
@@ -32,5 +36,9 @@ def register_card_price_routes(app, get_config=lambda: {}):
     def card_price_lookup(card_uuid):
         if not normalize_card_uuid(card_uuid):
             return jsonify(ok=False, message="A valid printing UUID is required."), 400
-        cards = lookup_card_prices([{"card_uuid": card_uuid, "finish": normalize_finish(request.args.get("finish"))}])
+        quality = request.args.get("quality", "NM")
+        if quality not in CARD_QUALITIES:
+            return jsonify(ok=False, message="Check the card quality."), 400
+        cards = lookup_card_prices([{"card_uuid": card_uuid, "finish": normalize_finish(request.args.get("finish")),
+                                     "quality": quality}])
         return jsonify(ok=True, card=cards[0])

@@ -10,7 +10,8 @@ document.addEventListener("DOMContentLoaded", () => {
       bridge.select(window, {
         uid: card.card_uuid, name: card.card_name, set: card.set_name,
         code: card.set_code, no: card.collector_number, rarity: card.rarity,
-        preview: card.image_src
+        preview: card.image_src, implicitFinish: card.implicitFinish, surge: card.surge,
+        printingId: card.printingId, foilLabel: card.foilLabel
       });
     },
     onClose: () => bridge.close(window)

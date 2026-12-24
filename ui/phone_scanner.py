@@ -54,7 +54,7 @@ class Link:
         self.receipts = OrderedDict()
         self.busy = Lock()
         self.latest = {}
-        self.last_name = ""
+        self.last_printing = None
         self.last_search = 0
         self.selections = {}
         self.left = False
@@ -144,6 +144,7 @@ def register_phone(app, services):
                     request.headers.get("Sec-Fetch-Site","same-origin") != "same-origin"):
                 abort(403)
             request.max_content_length = {"phone_scanner.capture":MAX_PHOTO,
+                                          "phone_scanner.poll":48000,
                                           "phone_scanner.preview":160000}.get(request.endpoint,8192)
             if request.endpoint not in ("phone_scanner.capture","phone_scanner.preview"):
                 if not isinstance(request.get_json(silent=True),dict):
@@ -321,24 +322,46 @@ def register_phone(app, services):
         try:
             photo = reader.decode()
             automatic = request.headers.get("X-Auto")=="1"
+            # Retain just the validated JPEG until desktop acknowledgement.
+            # Both cameras use the same native pocket crops and local reader.
+            if request.headers.get("X-Binder")=="1":
+                with hub.lock:
+                    if hub.current() is not link:
+                        abort(410)
+                    if nonce in link.receipts:
+                        return jsonify(link.receipts[nonce])
+                    if link.latest.get("reading") or link.pending:
+                        abort(409)
+                    seq = link.enqueue(dict(kind="page", auto=automatic, jpeg=request.get_data()))
+                    link.last_printing = None
+                    receipt = dict(seq=seq, page=True)
+                    link.receipts[nonce] = receipt
+                    if len(link.receipts)>128:
+                        link.receipts.popitem(last=False)
+                    return jsonify(receipt)
             try:
                 result = reader.classify(photo,compare_art=False)
             except ImportError:
                 if automatic:
                     abort(503)
                 result = dict(status="unavailable",cards=[])
-            name = (result["cards"][0]["name"] if result["cards"] and result["status"]
-                    not in ("unknown","unresolved","unavailable") else "")
+            card = (result["cards"][0] if result["cards"] and result["status"]
+                    not in ("unknown","unresolved","unavailable") else {})
+            name = card.get("name", "")
+            printing = card.get("printingId") or card.get("uid")
             with hub.lock:
                 if hub.current() is not link:
                     abort(410)
-                duplicate = automatic and name and request.headers.get("X-Held")=="1" and link.last_name==name
+                duplicate = (automatic and printing and request.headers.get("X-Held") == "1"
+                             and link.last_printing == printing)
                 seq = None
                 if not automatic or (name and not duplicate):
                     seq = link.enqueue(dict(kind="card",jpeg=request.get_data(),result=result))
                 if name:
-                    link.last_name = name
+                    link.last_printing = printing
                 receipt = dict(seq=seq,name=name,duplicate=bool(duplicate),unavailable=result["status"]=="unavailable")
+                if result.get("evidence") == "empty":
+                    receipt["empty"] = True
                 link.receipts[nonce] = receipt
                 if len(link.receipts)>128:
                     link.receipts.popitem(last=False)
@@ -372,18 +395,47 @@ def register_phone(app, services):
             link = hub.current()
             body = request.get_json()
             seq = body.get("seq")
-            if (not seq or seq!=link.latest.get("seq") or link.pending or link.busy.locked()
-                    or link.latest.get("paused",True)):
+            if (link.pending or link.busy.locked() or link.latest.get("paused", True)
+                    or link.latest.get("reading")):
                 abort(409)
             kind,finish = body.get("kind"),body.get("finish")
+            if kind=="mode":
+                binder = body.get("binder")
+                if type(binder) is not bool:
+                    abort(400)
+                link.enqueue(dict(kind=kind, binder=binder))
+                return "",204
+            if kind=="unique" and type(body.get("one")) is bool:
+                link.enqueue(dict(kind=kind, one=body["one"]))
+                return "",204
+            if not seq or seq!=link.latest.get("seq"):
+                abort(409)
+            slot = body.get("slot")
+            if link.latest.get("page") and kind!="undo":
+                if type(slot) is not int or not any(
+                        p["slot"]==slot for p in link.latest["page"]["pockets"]):
+                    abort(409)
+                if kind=="include" and type(body.get("include")) is bool:
+                    link.enqueue(dict(kind=kind,target=seq,slot=slot,include=body["include"]))
+                    return "",204
             if kind=="replace":
                 uid = body.get("uid")
                 if not isinstance(uid,str) or uid not in link.selections:
                     abort(400)
-                link.enqueue(dict(kind=kind,target=seq,card=link.selections[uid]))
+                item = dict(kind=kind,target=seq,card=link.selections[uid])
+                if link.latest.get("page"):
+                    item["slot"] = slot
+                link.enqueue(item)
+                if "slot" not in item:
+                    link.last_printing = item["card"].get("printingId") or uid
                 link.selections.clear()
             elif kind=="undo" or (kind=="finish" and finish in ("Regular","Foil","Etched")):
-                link.enqueue(dict(kind=kind,target=seq,finish=finish))
+                item = dict(kind=kind,target=seq,finish=finish)
+                if link.latest.get("page"):
+                    item["slot"] = slot
+                link.enqueue(item)
+                if kind == "undo":
+                    link.last_printing = None
             else:
                 abort(400)
         return "",204

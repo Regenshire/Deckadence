@@ -7,11 +7,62 @@ let lens, quick=false, offline=false, phone=false, canWatch;
 let generation=0, drag=null;
 let x=.5,y=.48,scale=.64;
 let positionX=.5,positionY=.5;
+let binder=false,readPage,cardPosition;
+function setBinder(on) {
+  if(binder===on) return;
+  if(adjusting) align(false);
+  binder=on;
+  if(binder) {
+    cardPosition={x,y};
+    x=y=.5;
+  } else ({x,y}=cardPosition);
+  view.classList.toggle("binder-view",binder);
+  view.classList.remove("panning");
+  $("#align").hidden=binder || !live();
+  guide.querySelector(".pockets")?.remove();
+  previous=accepted=null;lastName="";
+  changeView();
+}
+// Points are fractions of the unmirrored, rotated viewfinder. The desktop
+// phone preview uses the same coordinates inside its contained image.
+function markCards(cards=[],container=guide) {
+  let layer=container.querySelector(".pockets");
+  if(!layer) {
+    if(!cards.length) return;
+    layer=document.createElement("div");
+    layer.className="pockets";
+    container.append(layer);
+  }
+  const key=JSON.stringify(cards);
+  if(layer.dataset.last===key) return;
+  layer.dataset.last=key;
+  layer.replaceChildren();
+  for(const {slot,state,points} of cards) {
+    const cell=document.createElement("span");
+    cell.dataset.state=state;
+    cell.dataset.slot=slot;
+    const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);
+    const x0=Math.min(...xs),y0=Math.min(...ys);
+    const w=Math.max(...xs)-x0,h=Math.max(...ys)-y0;
+    Object.assign(cell.style,{left:x0*100+"%",top:y0*100+"%",width:w*100+"%",height:h*100+"%"});
+    const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+    svg.setAttribute("viewBox","0 0 100 100");
+    svg.setAttribute("preserveAspectRatio","none");
+    const outline=document.createElementNS(svg.namespaceURI,"polygon");
+    outline.setAttribute("points",points.map(([x,y])=>(x-x0)*100/w+","+(y-y0)*100/h).join(" "));
+    svg.append(outline);
+    const badge=document.createElement("b");
+    badge.textContent=slot;
+    cell.append(svg,badge);
+    layer.append(cell);
+  }
+}
 const canvas=document.createElement("canvas");
 const track=()=>stream?.getVideoTracks()[0];
 const live=()=>track()?.readyState==="live";
 function init(ui) {
   phone=!!ui.phone;
+  readPage=ui.readPage;
   canWatch=ui.canWatch||(()=>true);
   ({$,cue,controls,capture,recognize,canScan,toast,source}=ui);
   if(phone) {
@@ -75,12 +126,19 @@ function layout(moved=false) {
   const w=view.clientWidth,h=view.clientHeight;
   if(!w || !h) return;
   // On phones 100% fills the video height, limited only by the card aspect ratio.
-  const height=phone ? scale*Math.min(h,w*936/672) : Math.min(h*scale,w*.78*936/672);
-  const width=height*672/936;
+  const ratio=672/936;
+  // Binder mode fits the entire sensor before applying zoom. Opening
+  // results or rotating the phone must not silently crop off outer cards.
+  const fit=projection().factor, side=turn%180!==0;
+  const height=binder?Math.min(h,fit*(side?video.videoWidth:video.videoHeight)):
+    phone?scale*Math.min(h,w/ratio):Math.min(h*scale,w*.78/ratio);
+  const width=binder?Math.min(w,fit*(side?video.videoHeight:video.videoWidth)):height*ratio;
   const clamp=(v,m)=>Math.min(1-m,Math.max(m,v));
   // Let the manual guide reach the sensor's edges. An automatic frame
   // will use only the available margin instead of clipping a nearby title.
-  if(phone) {
+  if(binder) {
+    x=y=.5;
+  } else if(phone) {
     // Keep a stand aligned when mobile browser chrome or the scan result changes the view size.
     const travelX=Math.max(0,1-width/w), travelY=Math.max(0,1-height/h);
     if(moved && travelX>1e-6) positionX=clamp(.5+(x-.5)/travelX,0);
@@ -105,16 +163,16 @@ function release(media) {media?.getTracks().forEach(t=>t.stop());}
 const sampler=document.createElement("canvas");
 sampler.width=48;sampler.height=66;
 const sampleContext=sampler.getContext("2d",{willReadFrequently:true,alpha:false});
-let still,stableAt=0,previous,emptyAt=0,lastName="",watchTimer,readingFrame,retryAt=0,movingSince=0;
+let still,stableAt=0,previous,accepted,emptyAt=0,lastName="",lastRowId,watchTimer,readingFrame,retryAt=0,retries=0,movingSince=0;
 function sample() {
   const params=projection(), height=guide.getBoundingClientRect().height;
   if(!height || !params.w || !params.h || !video.videoWidth) return null;
-  drawArea(sampler,params,x,y,height*672/936,height);
+  drawArea(sampler,params,x,y,binder?guide.getBoundingClientRect().width:height*672/936,height);
   const pixels=sampleContext.getImageData(0,0,48,66).data;
   // The middle of the guide stays useful with a brightly patterned desk.
-  const values=new Uint8Array(30*44);
+  const values=new Uint8Array(binder?48*66:30*44);
   let n=0,sum=0,squares=0;
-  for(let row=11;row<55;row++) for(let col=9;col<39;col++) {
+  for(let row=binder?0:11;row<(binder?66:55);row++) for(let col=binder?0:9;col<(binder?48:39);col++) {
     const i=(row*48+col)*4;
     const light=(pixels[i]*2+pixels[i+1]*5+pixels[i+2])>>3;
     values[n++]=light;sum+=light;squares+=light*light;
@@ -127,24 +185,85 @@ function difference(a,b) {
   for(let i=0;i<a.values.length;i++) total+=Math.abs(a.values[i]-b.values[i]);
   return total/a.values.length;
 }
+// Check the whole guide, including outer pockets. A page turn must settle
+// before another photo can enter the reader. Ignore exposure changes.
+function pageChanged(current) {
+  if(!previous) return true;
+  // Compare patches so a new card entering at the edge is enough to scan.
+  for(let top=0;top<66;top+=11) for(let left=0;left<48;left+=8) {
+    let sum=0,squares=0;
+    for(let j=top;j<top+11;j++) for(let k=left;k<left+8;k++) {
+      const delta=current.values[j*48+k]-previous.values[j*48+k];
+      sum+=delta;squares+=delta*delta;
+    }
+    if(squares/88-(sum/88)**2>27**2) return true;
+  }
+  return false;
+}
+function watchPage(current,now) {
+  // Clear old outlines immediately while the AI finishes the previous view.
+  const moving=current.contrast<9 || pageChanged(current);
+  view.classList.toggle("panning",moving && !readingFrame);
+  if(readingFrame || now<retryAt || !canWatch()) return;
+  if(!moving || current.contrast<9) {
+    if(still) {still=null;instructions();}
+    if(current.contrast<9) {previous=null;markCards();}
+    return;
+  }
+  if(!still || difference(still,current)>13) {
+    if(!still) {markCards();cue("wait","expand","Finding cards…");}
+    still=current;stableAt=now;
+  } else if(now-stableAt>=140) {
+    takePage(current,true);
+  }
+}
+async function takePage(current,auto) {
+  if(readingFrame || !canWatch() || !canScan()) return;
+  const token=readingFrame={};
+  view.classList.remove("panning");
+  markCards();
+  still=null;
+  cue("wait","spinner fa-spin","Reading page…");
+  try {
+    const photo=await frame();
+    if(token!==readingFrame) return;
+    if(!photo) throw Error();
+    const result=await readPage(photo,auto);
+    if(token!==readingFrame) return;
+    if(result?.error) throw Error();
+    previous=current;
+    if(result?.empty && auto) {
+      retryAt=performance.now()+1300;
+      previous=null;
+    }
+  } catch {
+    if(token===readingFrame) {
+      retryAt=performance.now()+2200;
+      cue("warn","camera","Couldn’t scan page","Hold steady or press Scan page.");
+    }
+  } finally {
+    if(token===readingFrame) {readingFrame=null;controls();}
+  }
+}
 function resetObservation() {
-  readingFrame=null;still=previous=null;emptyAt=stableAt=retryAt=movingSince=0;
+  readingFrame=null;still=previous=null;emptyAt=stableAt=retryAt=retries=movingSince=0;
 }
 function stopWatching() {
-  clearInterval(watchTimer);resetObservation();lastName="";
+  clearInterval(watchTimer);resetObservation();lastName="";accepted=null;
   sampleContext.clearRect(0,0,48,66);
 }
 function watch() {
   if(!live() || connecting || paused || adjusting || manual || offline || document.hidden ||
-     video.readyState<2 || quick || !canScan() || !canWatch()) return;
+     video.readyState<2 || quick || !canScan() || (!binder && !canWatch())) return;
   try {
     const current=sample();
     if(!current) return;
     const now=performance.now();
+    if(binder) return watchPage(current,now);
     if(current.contrast<7) {
       emptyAt ||= now;
       if(now-emptyAt>=140 && (previous || still)) {
-        previous=still=null;lastName="";retryAt=movingSince=0;
+        previous=still=accepted=null;lastName="";retryAt=retries=movingSince=0;
         instructions();
       }
       return;
@@ -168,8 +287,9 @@ function watch() {
       }
       return;
     }
-    if(now-stableAt<220 || readingFrame) return;
+    if(now-stableAt<130 || readingFrame) return;
     const retry=!!retryAt && same;
+    if(!retry) retries=0;
     previous=current;stableAt=now;retryAt=movingSince=0;
     readStill(current,retry);
   } catch {
@@ -179,11 +299,11 @@ function watch() {
 }
 async function readStill(current,retry) {
   const token={valid:()=>readingFrame===token && !paused && !manual && canScan(),
-    lastName};
+    lastName,lastRowId:lastName?lastRowId:null};
   readingFrame=token;
   cue("wait","spinner fa-spin","Reading card…");
   try {
-    const photo=await frame(retry ? .81 : 1);
+    const photo=await frame(retry && retries%2 ? .81 : 1);
     if(!token.valid()) return;
     if(!photo) throw Error("Empty frame");
     const result=await recognize(photo,token);
@@ -193,23 +313,32 @@ async function readStill(current,retry) {
         // Retry the same stationary card when the service comes back.
         previous=still=null;
         instructions();
-      } else cue("warn","camera","Unable to read frame","Move the card or press Scan card.");
+      } else {
+        retryAt=performance.now()+1200;
+        cue("warn","camera","Retrying automatically","Hold the card still.");
+      }
     } else if(result.name) {
       if(previous===current) {
-        lastName=result.name;
+        lastName=result.name;lastRowId=result.rowId;accepted=current;
         cue("good","circle-check",result.duplicate?"Already scanned":"Scanned",result.name+" · Move to the next card");
       }
     } else if(previous===current) {
-      if(!retry) {
-        retryAt=performance.now()+550;
-        cue("wait","magnifying-glass","Checking the center…");
-      } else {
-        lastName="";
-        cue("","expand","No match yet","Move closer or press Scan card");
+      retries++;
+      // A patterned playmat will never be low contrast. Once two different
+      // crops agree the previous card has gone, allow another copy by name.
+      if(accepted && (result.empty || retries>=2) && difference(current,accepted)>32) {
+        lastName="";accepted=null;
       }
+      retryAt=performance.now()+(retries===1?320:retries===2?1400:5000);
+      if(result.empty) instructions();
+      else if(!retry) cue("wait","magnifying-glass","Checking the center…");
+      else cue("","expand","No match yet","Move closer. Auto scan will retry.");
     }
   } catch {
-    if(token.valid()) cue("warn","camera","Auto scan interrupted","Press Scan card to take a photo.");
+    if(token.valid()){
+      retryAt=performance.now()+1200;
+      cue("warn","camera","Retrying automatically","Hold the card still.");
+    }
   } finally {
     if(readingFrame===token) {
       readingFrame=null;
@@ -220,6 +349,13 @@ async function readStill(current,retry) {
 }
 function instructions() {
   if(!live() || adjusting) return;
+  if(binder) {
+    if(offline) cue("warn","triangle-exclamation","Reader offline","Reconnecting…");
+    else if(manual) cue("","camera","Press Scan page");
+    else if(previous) cue("good","circle-check","Page scanned","Move to the next cards.");
+    else cue("","table-cells","Show cards in the camera","Move across the binder. Pause briefly over each group.");
+    return;
+  }
   if(offline) cue("warn","triangle-exclamation","Reader offline","Reconnecting… Scan card still saves a photo.");
   else if(manual) cue("","camera","Press Scan card","Or use Space");
   else if(previous && lastName) cue("good","circle-check","Scanned","Move to the next card");
@@ -234,6 +370,7 @@ function stop() {
   canvas.width=canvas.height=1;
   connecting=adjusting=paused=false;
   drag=null;
+  markCards();
   $("#calibration").hidden=true;
   view.classList.remove("adjusting");
   guide.style.cssText="";
@@ -279,7 +416,7 @@ async function start(device) {
     await video.play();
     if(id!==generation) return release(media);
     connecting=false;
-    clearInterval(watchTimer);watchTimer=setInterval(watch,90);
+    clearInterval(watchTimer);watchTimer=setInterval(watch,50);
     layout();lens.connected();instructions();controls();
   } catch(e) {
     release(media);
@@ -295,7 +432,8 @@ async function start(device) {
 // and the small focusing aid. The aid never changes the actual scan bounds.
 function projection() {
   const w=view.clientWidth,h=view.clientHeight,vw=video.videoWidth,vh=video.videoHeight;
-  const base=turn%180?Math.max(h/vw,w/vh):Math.max(w/vw,h/vh);
+  const fit=binder?Math.min:Math.max;
+  const base=turn%180?fit(h/vw,w/vh):fit(w/vw,h/vh);
   return {w,h,vw,vh,factor:base*lens.factor};
 }
 function drawArea(out,{w,h,vw,vh,factor},left,top,width,height) {
@@ -341,16 +479,17 @@ function frame(margin=1) {
   if(!live() || video.readyState<2) throw Error("Camera not ready");
   const params=projection(), {w,h,factor}=params;
   const eh=guide.getBoundingClientRect().height;
-  const regionH=eh*margin,regionW=regionH*672/936;
+  const regionH=eh*margin,regionW=binder?guide.getBoundingClientRect().width:regionH*672/936;
   // Preserve sensor detail even when the on-screen preview is small.
   canvas.height=Math.max(80,Math.round(regionH/factor));
   canvas.width=Math.max(58,Math.round(regionW/factor));
   drawArea(canvas,params,x,y,regionW,regionH);
-  return new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",1));
+  return new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",binder ? .96 : 1));
 }
 // The shutter always takes its own photo, including while AI is busy.
 async function take() {
   if(!live() || adjusting || quick || !canWatch()) return;
+  if(binder) return takePage(sample(),false);
   const id=generation;
   quick=true;
   readingFrame=null;retryAt=movingSince=0;still=null;
@@ -396,7 +535,12 @@ function setAutomatic(on) {
   manual=!on;
   resetObservation();instructions();controls();
 }
-return {init,start,stop,action,take,pause,align,setAutomatic,
+return {init,start,stop,action,take,pause,align,setAutomatic,setBinder,markCards,
+  // A paired phone learns asynchronously that a page had no usable cards.
+  retryPage(delay) {
+    if(binder && !manual) {previous=still=null;retryAt=performance.now()+delay;}
+  },
+  get binder(){return binder;},
   setReaderOnline(online) {
     if(offline===!online) return;
     offline=!online;
@@ -407,8 +551,10 @@ return {init,start,stop,action,take,pause,align,setAutomatic,
     if(!live() || video.readyState<2 || document.hidden || adjusting || paused) return null;
     const out=document.createElement("canvas"), height=guide.getBoundingClientRect().height;
     if(!height) return null;
-    out.width=432;out.height=602;
-    drawArea(out,projection(),x,y,height*672/936,height);
+    const ratio=binder?guide.getBoundingClientRect().width/height:672/936;
+    out.width=binder?Math.round(600*Math.min(ratio,1)):432;
+    out.height=binder?Math.round(600/Math.max(1,ratio)):602;
+    drawArea(out,projection(),x,y,height*ratio,height);
     return new Promise(resolve=>out.toBlob(blob=>{
       if(blob?.size>155000) out.toBlob(resolve,"image/jpeg",.49);
       else resolve(blob);
@@ -422,7 +568,7 @@ return {init,start,stop,action,take,pause,align,setAutomatic,
   get active(){return !connecting && live();},get connected(){return live()||connecting;},get automatic(){return !manual;},
   get adjusting(){return adjusting;},
   details(){const p=track()?.getSettings();return p?this.name+" · "+p.width+" × "+p.height+" · "+Math.round(p.frameRate||0)+" fps":this.name;},
-  actionLabel(){return connecting?"Connecting…":!live()?"Retry camera":"Scan card";}
+  actionLabel(){return connecting?"Connecting…":!live()?"Retry camera":binder?"Scan page":"Scan card";}
 };
 })();
 

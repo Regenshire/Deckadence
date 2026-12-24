@@ -15,7 +15,12 @@ from download_identity import get_download_user_agent
 
 from paths import DATABASE_PATH
 
+from db.card_finishes import printing_finishes
+from db import price_history
+
 VENDORS = ("manapool", "cardkingdom")
+CARD_QUALITIES = ("NM", "LP", "MP", "HP", "DMG")
+CK_CONDITIONS = {"NM": "nm", "LP": "ex", "MP": "vg", "HP": "g"}
 from settings import (
     MARKET_PRICE_CACHE_SECONDS as TTL,
     MARKET_PRICE_RETRY_SECONDS as RETRY_DELAY,
@@ -52,19 +57,31 @@ def database_busy(error):
 
 
 def ensure_market_price_schema(conn):
-    conn.executescript("""
-        CREATE TABLE IF NOT EXISTS market_price_quotes (
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(market_price_quotes)")}
+        migrate = bool(columns and "quality" not in columns)
+        if migrate:
+            conn.execute("ALTER TABLE market_price_quotes RENAME TO market_price_quotes_nm")
+        conn.execute("""CREATE TABLE IF NOT EXISTS market_price_quotes (
             provider TEXT NOT NULL, printing_id TEXT NOT NULL, finish TEXT NOT NULL,
             price_cents INTEGER NOT NULL, quantity INTEGER, url TEXT,
             source_updated_at TEXT, fetched_at REAL NOT NULL,
-            PRIMARY KEY (provider, printing_id, finish)
-        );
-        CREATE TABLE IF NOT EXISTS market_price_checks (
+            quality TEXT NOT NULL DEFAULT 'NM',
+            PRIMARY KEY (provider, printing_id, finish, quality)
+        )""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS market_price_checks (
             provider TEXT NOT NULL, printing_id TEXT NOT NULL,
             checked_at REAL NOT NULL DEFAULT 0, retry_at REAL NOT NULL DEFAULT 0,
             error TEXT, PRIMARY KEY (provider, printing_id)
-        );
-    """)
+        )""")
+        if migrate:
+            # Keep existing NM prices visible while the workers populate other grades.
+            conn.execute("""INSERT INTO market_price_quotes
+                SELECT provider, printing_id, finish, price_cents, quantity, url,
+                       source_updated_at, fetched_at, 'NM' FROM market_price_quotes_nm""")
+            conn.execute("DROP TABLE market_price_quotes_nm")
+            conn.execute("UPDATE market_price_checks SET checked_at=0")
 
 
 def _uuid(value):
@@ -162,6 +179,7 @@ class PriceEngine:
                 "card_uuid": _uuid(card.get("card_uuid")),
                 "scryfall_id": _uuid(card.get("scryfall_id")),
                 "finish": normalize_finish(card.get("finish", card.get("finish_type"))),
+                "quality": card.get("quality", "NM"),
             })
         needed = {c["card_uuid"] for c in normalized if c["card_uuid"] and not c["scryfall_id"]}
         found = {}
@@ -177,16 +195,18 @@ class PriceEngine:
 
     def _read(self, cards, background=False):
         quotes, checks = {}, {}
+        grades = {"NM", *(c.get("quality", "NM") for c in cards)}
+        grade_params = ",".join("?" for _ in grades)
         with price_connection(self.connect, background) as conn:
             for provider, key in (("manapool", "card_uuid"), ("cardkingdom", "scryfall_id")):
                 ids = {c[key] for c in cards if c[key]}
                 for batch in _chunks(ids):
                     placeholders = ",".join("?" for _ in batch)
                     for row in conn.execute(
-                        f"SELECT * FROM market_price_quotes WHERE provider=? AND printing_id IN ({placeholders})",
-                        [provider, *batch],
+                        f"SELECT * FROM market_price_quotes WHERE provider=? AND printing_id IN ({placeholders}) "
+                        f"AND quality IN ({grade_params})", [provider, *batch, *grades],
                     ):
-                        quotes[(provider, row["printing_id"], row["finish"])] = dict(row)
+                        quotes[(provider, row["printing_id"], row["finish"], row["quality"])] = dict(row)
                     if provider == "manapool":
                         for row in conn.execute(
                             f"SELECT * FROM market_price_checks WHERE provider=? AND printing_id IN ({placeholders})",
@@ -208,11 +228,23 @@ class PriceEngine:
         with self.lock:
             pending = set(self.mana_pending)
             ck_pending = self.ck_running
+        finishes = printing_finishes()
         for card in cards:
+            # Preserve the request key for clients, but never use a normal
+            # listing for a foil-only printing, even if the vendor offers one.
+            finish = card["finish"]
+            only = finishes.get(card["scryfall_id"])
+            if finish == "normal" and only in ("foil", "etched"):
+                finish = only
             vendors = {}
             for provider, key in (("manapool", "card_uuid"), ("cardkingdom", "scryfall_id")):
                 printing_id = card[key]
-                quote = quotes.get((provider, printing_id, card["finish"]))
+                grade = card["quality"]
+                quote = quotes.get((provider, printing_id, finish, grade))
+                if grade != "NM":
+                    nm = quotes.get((provider, printing_id, finish, "NM"))
+                    if not quote or (nm and nm["fetched_at"] > quote["fetched_at"]):
+                        grade, quote = "NM", nm
                 check = checks.get((provider, printing_id if provider == "manapool" else "*"), {})
                 loading = printing_id in pending if provider == "manapool" else ck_pending
                 stale = bool(quote and (quote["fetched_at"] <= now - TTL or quote["fetched_at"] < check.get("checked_at", 0)))
@@ -225,8 +257,8 @@ class PriceEngine:
                     status = "error"
                 vendors[provider] = {
                     "source": provider, "price": quote["price_cents"] / 100 if quote else None,
-                    "currency": "USD", "condition": "NM", "finish": card["finish"],
-                    "basis": "near_mint_listing" if provider == "manapool" else "near_mint_retail",
+                    "currency": "USD", "condition": grade, "finish": finish,
+                    "basis": ("near_mint_" if grade == "NM" else "condition_") + ("listing" if provider == "manapool" else "retail"),
                     "quantity": quote["quantity"] if quote and not stale else None,
                     "url": quote["url"] if quote else None,
                     "source_updated_at": quote["source_updated_at"] if quote else None,
@@ -254,6 +286,7 @@ class PriceEngine:
                 LOG.warning("Optional price lookup unavailable: %s", exc)
             return [{"card_uuid": c if isinstance(c, str) else c.get("card_uuid", ""),
                      "finish": normalize_finish(c.get("finish", c.get("finish_type"))) if isinstance(c, dict) else "normal",
+                     "quality": c.get("quality", "NM") if isinstance(c, dict) else "NM",
                      "prices": {p: {"source": p, "price": None, "currency": "USD",
                                     "status": "loading" if busy else "error",
                                     "error": "cache_busy" if busy else "cache_unavailable",
@@ -325,17 +358,26 @@ class PriceEngine:
             for batch in _chunks(quotes):
                 with conn:
                     conn.executemany("""
-                        INSERT INTO market_price_quotes VALUES (?,?,?,?,?,?,?,?)
-                        ON CONFLICT(provider,printing_id,finish) DO UPDATE SET
+                        INSERT INTO market_price_quotes VALUES (?,?,?,?,?,?,?,?,?)
+                        ON CONFLICT(provider,printing_id,finish,quality) DO UPDATE SET
                         price_cents=excluded.price_cents,quantity=excluded.quantity,url=excluded.url,
                         source_updated_at=excluded.source_updated_at,fetched_at=excluded.fetched_at
-                    """, [(provider, *quote, fetched_at) for quote in batch])
+                    """, [(provider, *quote[:6], fetched_at, quote[6] if len(quote)>6 else "NM") for quote in batch])
             # A partial import is usable cached data, but is never marked complete.
             with conn:
                 conn.executemany("""
                     INSERT INTO market_price_checks VALUES (?,?,?,0,NULL)
                     ON CONFLICT(provider,printing_id) DO UPDATE SET checked_at=excluded.checked_at,retry_at=0,error=NULL
                 """, [(provider, key, fetched_at) for key in ids])
+                # A history write failure must not mark a successful provider refresh as failed.
+                conn.execute("SAVEPOINT record_history")
+                try:
+                    price_history.price_update(conn, provider, ids, fetched_at)
+                except (sqlite3.Error, ValueError):
+                    conn.execute("ROLLBACK TO record_history")
+                    LOG.exception("Could not record %s price history", provider)
+                finally:
+                    conn.execute("RELEASE record_history")
 
     def _refresh_mana(self, ids):
         with self.mana_refresh_lock:
@@ -354,16 +396,23 @@ class PriceEngine:
                 key = row.get("card_id")
                 if key not in ids:
                     continue
+                url = row.get("url")
+                if not str(url or "").startswith("https://manapool.com/"):
+                    url = None
+                variants = {}
+                for v in row.get("variants") or []:
+                    if v.get("language_id") == "EN":
+                        variants.setdefault((v.get("finish_id"), v.get("condition_id")), []).append(v)
                 for finish, suffix, code in (("normal", "", "NF"), ("foil", "_foil", "FO"), ("etched", "_etched", "EF")):
-                    price = _cents(row.get("price_cents_nm" + suffix))
-                    if price is None:
-                        continue
-                    variants = [v for v in row.get("variants", []) if v.get("finish_id") == code and v.get("condition_id") == "NM" and v.get("language_id") == "EN"]
-                    quantity = sum(_quantity(v.get("available_quantity")) or 0 for v in variants) if variants else None
-                    url = row.get("url")
-                    if not str(url or "").startswith("https://manapool.com/"):
-                        url = None
-                    quotes.append((key, finish, price, quantity, url, stamp))
+                    for grade in CARD_QUALITIES:
+                        offers = variants.get((code, grade), [])
+                        price = _cents(row.get("price_cents_nm" + suffix)) if grade == "NM" else None
+                        if price is None:
+                            price = min((p for v in offers if (p := _cents(v.get("low_price")))), default=None)
+                        if price is None:
+                            continue
+                        quantity = sum(_quantity(v.get("available_quantity")) or 0 for v in offers) if offers else None
+                        quotes.append((key, finish, price, quantity, url, stamp, grade))
             self._save("manapool", ids, quotes, self.clock())
             return True
         except Exception as exc:
@@ -386,20 +435,21 @@ class PriceEngine:
             for row in data["data"]:
                 key = _uuid(row.get("scryfall_id"))
                 condition = row.get("condition_values") or {}
-                price = _cents(condition.get("nm_price"), dollars=True)
-                if not key or price is None:
+                if not key:
                     continue
                 foil = str(row.get("is_foil", "")).lower() in {"true", "1"}
                 finish = "etched" if foil and re.search(r"\betched\b", row.get("variation") or "", re.I) else "foil" if foil else "normal"
-                quantity = _quantity(condition.get("nm_qty"))
                 path = row.get("url") or ""
                 url = "https://www.cardkingdom.com/" + path if path.startswith("mtg/") else None
-                quote = (key, finish, price, quantity, url, stamp)
-                old = quotes.get((key, finish))
-                # Same printing/finish may have multiple listings. Prefer stock,
-                # then the lowest NM price; never substitute another printing.
-                if not old or (not bool(quantity), price) < (not bool(old[3]), old[2]):
-                    quotes[(key, finish)] = quote
+                for grade, code in CK_CONDITIONS.items():
+                    price = _cents(condition.get(code + "_price"), dollars=True)
+                    if price is None:
+                        continue
+                    quantity = _quantity(condition.get(code + "_qty"))
+                    old = quotes.get((key, finish, grade))
+                    # Prefer stock and then the lowest price within this printing and grade.
+                    if not old or (not bool(quantity), price) < (not bool(old[3]), old[2]):
+                        quotes[(key, finish, grade)] = (key, finish, price, quantity, url, stamp, grade)
             if not quotes:
                 raise ValueError("Empty Card Kingdom price feed")
             self._save("cardkingdom", ["*"], quotes.values(), self.clock())
@@ -433,7 +483,8 @@ def lookup_card_prices(cards, refresh=True):
     # Custom originals have no market printing. Keep their identity in mixed
     # batches without submitting them to either price provider.
     return [
-        {"card_uuid": card["card_uuid"], "finish": normalize_finish(card.get("finish", card.get("finish_type"))),
+        {"card_uuid": card["card_uuid"], "quality": card.get("quality", "NM"),
+         "finish": normalize_finish(card.get("finish", card.get("finish_type"))),
          "prices": {provider: {"source": provider, "price": None, "currency": "USD",
                                 "status": "unmapped", "stale": False, "refreshing": False}
                     for provider in VENDORS}}

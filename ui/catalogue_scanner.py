@@ -1,7 +1,9 @@
 """Loopback-only scan operations. No scanner endpoint writes to inventory."""
 from contextlib import closing
 from pathlib import Path
+import json
 import math
+import sqlite3
 import re
 import sys
 
@@ -9,6 +11,7 @@ from flask import (Blueprint, Response, abort, current_app, jsonify, make_respon
                    render_template, request, url_for)
 
 from db import database
+from db.card_treatments import FOILS, foil_treatments, treatment_tags
 from settings import CARD_SIZE_PERCENTAGES
 from ui.lifecycle import local_request
 
@@ -61,14 +64,23 @@ def library():
     if not result.is_json or result.status_code != 200:
         return result
     data = result.get_json()
-    for item in data.get("results", ()):
-        item["image_src"] = _thumbnail(item["card_uuid"])
+    items = data.get("results", ())
+    if items:
+        ids = [item["card_uuid"] for item in items]
+        matches = {row["uid"]: row for row in printings(
+            " WHERE c.card_uuid IN (SELECT value FROM json_each(?))", (json.dumps(ids),))}
+        for item in items:
+            row = matches.get(item["card_uuid"], {})
+            item.update(image_src=_thumbnail(item["card_uuid"]),
+                        implicitFinish=row.get("implicitFinish", 0), surge=row.get("surge", 0),
+                        printingId=row.get("printingId"), foilLabel=row.get("foilLabel"))
     return jsonify(data)
 
 
 QUERY = """
  SELECT c.card_uuid uid, c.card_name name, c.set_code code, c.collector_number no,
-        c.rarity, s.set_name AS 'set', s.local_icon_svg_path icon
+        c.rarity, s.set_name AS 'set', s.local_icon_svg_path icon, c.scryfall_id,
+        instr(c.promo_types_json, '"surgefoil"')>0 surge, c.promo_types_json
  FROM chaos_cards c LEFT JOIN sets s USING (set_code)
 """
 
@@ -76,7 +88,15 @@ QUERY = """
 def printings(where, values):
     with closing(database.get_db_connection()) as db:
         found = [dict(r) for r in db.execute(QUERY + where, values)]
+    from db.card_finishes import automatic_finish, printing_finishes
+    finishes = printing_finishes()
     for item in found:
+        sid = item.pop("scryfall_id")
+        item["printingId"] = sid or item["uid"]
+        item["implicitFinish"] = automatic_finish(finishes, sid, item["surge"])
+        foils = foil_treatments(treatment_tags(item.pop("promo_types_json")))
+        if foils:
+            item["foilLabel"] = " / ".join(FOILS[tag] for tag in foils)
         item["preview"] = _thumbnail(item["uid"])
         icon = item["icon"] or ""
         if not re.fullmatch(r"img/set_icons/[a-zA-Z0-9_-]+\.svg", icon):
@@ -97,7 +117,8 @@ def search_cards(query):
     terms = ["instr(lower(c.card_name||' '||c.set_code||' '||c.collector_number"
              "||' '||ifnull(s.set_name,'')),lower(?))>0"] * len(words)
     return jsonify(printings(" WHERE " + " AND ".join(terms) +
-        " ORDER BY (c.card_name=? COLLATE NOCASE) DESC,s.release_date DESC LIMIT 40",
+        " ORDER BY (c.card_name=? COLLATE NOCASE) DESC,s.release_date DESC,"
+        " (instr(c.collector_number,'†')>0) LIMIT 40",
         words + [query]))
 
 
@@ -178,6 +199,24 @@ def prepare():
         return jsonify(message="Automatic reading unavailable."), 503
 
 
+@bp.post("/binder")
+def binder_page():
+    """Return native card crops and normalized overlays, without keeping a page."""
+    from base64 import b64encode
+    from hashlib import blake2s
+
+    frame = decode()
+    from scanner.binder import pockets
+    import cv2 as cv
+    cards = []
+    for points, crop in pockets(frame):
+        ok, photo = cv.imencode(".jpg", crop, [cv.IMWRITE_JPEG_QUALITY, 97])
+        if ok:
+            cards.append({"points": points, "jpeg": b64encode(photo).decode("ascii"),
+                          "signature": blake2s(photo, digest_size=16).hexdigest()})
+    return jsonify(cards=cards, ratio=frame.shape[1] / frame.shape[0])
+
+
 @bp.post("/identify")
 def identify():
     image = decode()
@@ -187,9 +226,93 @@ def identify():
         return jsonify(message="Local reader unavailable. Choose a printing manually."), 503
 
 
+@bp.route("/database", methods=["GET", "POST"])
+def scanner_database():
+    from scanner import learning
+    from scanner.updates import updater
+    path = Path(database.DATABASE_PATH)
+    try:
+        if request.method == "POST":
+            request.max_content_length = 2048
+            body = request.get_json(silent=True)
+            action = body.get("action") if isinstance(body, dict) else None
+            if action in ("automatic", "learning") and type(body.get("enabled")) is bool:
+                updater.configure(path, action, body["enabled"])
+            elif action in ("update", "rebuild", "history"):
+                if not updater.start(path, mode=action):
+                    return jsonify(message="A database update is already running."), 409
+            elif action == "cancel":
+                updater.cancel()
+            elif action == "forget" and body.get("confirm") is True:
+                learning.clear(path)
+            else:
+                return jsonify(message="Invalid scanner action."), 400
+        return jsonify(updater.status(path))
+    except (sqlite3.Error, OSError):
+        current_app.logger.exception("Scanner database unavailable")
+        return jsonify(message="Cannot access the scanner database. Check the data folder."), 503
+
+
+@bp.post("/corrections")
+def corrections():
+    from scanner import learning
+    request.max_content_length = 300_000
+    try:
+        return jsonify(saved=learning.remember(database.DATABASE_PATH, request.get_json(silent=True)))
+    except ValueError as error:
+        return jsonify(message=str(error)), 400
+    except (OSError, sqlite3.Error):
+        return jsonify(message="Corrections could not be saved."), 503
+
+
+def _prefer_standard_printing(cards):
+    """Keep a dagger variant selectable, but prefer its unmarked counterpart."""
+    if not cards or "†" not in (cards[0].get("no") or ""):
+        return False
+    lead = cards[0]
+    # The model (including learned corrections) can return only the variant.
+    # Always check the same card and set. In 4ED, for example, the plain #107
+    # is an entirely different card from #107†.
+    options = printings(
+        " WHERE c.set_code=? AND c.card_name=? AND c.collector_number<>''"
+        " AND instr(c.collector_number,'†')=0 ORDER BY c.card_uuid",
+        (lead["code"], lead["name"]))
+    if not options:
+        return False
+    by_number = {card["no"]: card for card in options}
+    number = lead["no"]
+    # POR #118†s maps to #118s, but SOI #265†a maps to #265.
+    standard = (by_number.get(number.replace("†", "")) or
+                by_number.get(number.partition("†")[0]))
+    if not standard:
+        if len(by_number) == 1:
+            standard = options[0]
+        else:
+            standard = next((p for p in cards if p["code"] == lead["code"] and
+                             p["name"] == lead["name"] and p["no"] in by_number), None)
+    if not standard:
+        return False
+    cards[:] = [standard, *(p for p in cards if p["uid"] != standard["uid"])]
+    return True
+
+
 def classify(image, *, compare_art):
-    result = camera().identify(Path(database.DATABASE_PATH), image, include_appearance=compare_art)
+    from scanner import references, learning
+    path = Path(database.DATABASE_PATH)
+    try:
+        enabled = references.options(path)["learning"]
+    except (OSError, sqlite3.Error):
+        enabled = False
+    result = camera().identify(path, image, include_appearance=compare_art or enabled)
     ids = [c["card_uuid"] for c in result["candidates"][:12]]
+    learned = None
+    if enabled and result["status"] not in ("matched", "provisional"):
+        try:
+            learned = learning.match(path, result.get("appearance"))
+        except (OSError, sqlite3.Error):
+            current_app.logger.warning("Scanner corrections unavailable", exc_info=True)
+        if learned:
+            ids = [learned, *(uid for uid in ids if uid != learned)]
     cards = []
     if ids:
         found = printings(" WHERE c.card_uuid IN (" + ",".join("?" for _ in ids) + ")", ids)
@@ -197,8 +320,20 @@ def classify(image, *, compare_art):
     reply = dict(status=result["status"], cards=cards, finish=result.get("finish"),
                  evidence=result.get("evidence"), regions=result.get("regions"),
                  rotation=result.get("rotation", 0))
+    if learned and cards and cards[0]["uid"] == learned:
+        physical = result.get("finish") or {}
+        # A saved identification changes the printing, not the visible star.
+        finish = dict(physical, allowed=()) if physical.get("reason") == "camera_separator" else None
+        reply.update(status="review", evidence="learned", finish=finish)
+    if _prefer_standard_printing(cards):
+        # Carry over the physical separator, not the other printing's metadata.
+        physical = reply.get("finish") or {}
+        reply["finish"] = (dict(physical, allowed=()) if physical.get("reason") in
+                           ("camera_separator", "separator") else None)
+        reply["evidence"] = "standard_printing"
     if result.get("appearance"):
         reply["appearance"] = result["appearance"]
+        reply["learning"] = enabled
     if result.get("layout",{}).get("mark"):
         reply["mark"] = result["layout"]["mark"]
     return reply
