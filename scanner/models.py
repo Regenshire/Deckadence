@@ -37,6 +37,11 @@ SHA256 = {
 }
 
 
+def model_directory():
+    """Use the versioned model directory unless a development override is set."""
+    return Path(os.environ.get("DECKADENCE_SCANNER_MODELS") or Path(__file__).resolve().with_name("models"))
+
+
 def model_path(name, cache=None):
     if getattr(sys, "frozen", False):
         return Path(sys._MEIPASS) / BUNDLE_DIR / name
@@ -44,8 +49,7 @@ def model_path(name, cache=None):
         import rapidocr_onnxruntime
         return Path(rapidocr_onnxruntime.__file__).parent / "models" / SOURCES[name]
     if cache is None:
-        from paths import DATA_ROOT_DIR
-        cache = Path(os.environ.get("DECKADENCE_SCANNER_MODELS") or Path(DATA_ROOT_DIR) / "cache")
+        cache = model_directory()
     current = cache / name
     previous = cache / SOURCES[name]
     return previous if not current.exists() and previous.is_file() else current
@@ -85,11 +89,10 @@ def expected_digest(source, name, baseline):
 
 def release_files():
     """Return PyInstaller DATA entries for exactly the six approved models."""
-    cache = Path(os.environ.get("DECKADENCE_SCANNER_MODELS") or
-                 Path(__file__).resolve().parents[1] / "data/cache")
+    directory = model_directory()
     entries = []
     for name, expected in SHA256.items():
-        source = model_path(name, cache)
+        source = model_path(name, directory)
         if not source.is_file():
             raise FileNotFoundError(f"Missing scanner model {source}. See docs/live-card-scanner.md.")
         if digest(source) != expected_digest(source, name, expected):

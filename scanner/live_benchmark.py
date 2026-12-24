@@ -43,7 +43,7 @@ def recognizer(database, visual_only=False, no_art=False):
     else:
         from .live import reader
         engine = reader(database)
-    visual = VisionReader(engine, model_path(ARTWORK, database.parent / "data/cache"), database)
+    visual = VisionReader(engine, model_path(ARTWORK), database)
     if no_art:
         visual.model = None
     if visual_only and not visual.title_model:

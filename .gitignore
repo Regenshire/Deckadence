@@ -83,6 +83,16 @@ Thumbs.db
 scanner-*.npz
 deckadence-*.npz
 deckadence-*.npz.sha256
+# Only the four official scanner models and their training checksums belong in Git.
+/scanner/models/*
+!/scanner/models/deckadence-artwork-v1.npz
+!/scanner/models/deckadence-artwork-v1.npz.sha256
+!/scanner/models/deckadence-titles-v1.npz
+!/scanner/models/deckadence-titles-v1.npz.sha256
+!/scanner/models/deckadence-stamps-v1.npz
+!/scanner/models/deckadence-stamps-v1.npz.sha256
+!/scanner/models/deckadence-art-treatment-v1.npz
+!/scanner/models/deckadence-art-treatment-v1.npz.sha256
 .dev_prompts/*
 !.dev_prompts/Start_Deckadence.bat
 !.dev_prompts/build_Deckadence_release.ps1

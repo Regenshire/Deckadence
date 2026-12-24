@@ -195,10 +195,10 @@ def evaluate(database,cache,output):
 
 
 if __name__=="__main__":
-    from .models import STAMPS
+    from .models import STAMPS, model_directory
     parser=ArgumentParser(description=__doc__)
     parser.add_argument("--cache",type=Path,default=Path("data/chaos_image_cache"))
-    parser.add_argument("--output",type=Path,default=Path("data/cache") / STAMPS)
+    parser.add_argument("--output",type=Path,default=model_directory() / STAMPS)
     parser.add_argument("--workers",type=int,default=6)
     parser.add_argument("--epochs",type=int,default=35)
     parser.add_argument("--batch",type=int,default=192)

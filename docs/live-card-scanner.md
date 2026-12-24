@@ -158,9 +158,9 @@ The two PP-OCRv4 files are the unmodified `ch_PP-OCRv4_det_infer.onnx` and `ch_P
 
 Install the build dependencies with `python -m pip install -r requirements.txt -r scanner/requirements.txt`. The Windows builder prefers the project's `.venv`. Use Python 3.12 for Windows. Ubuntu 22.04 uses a separate ONNX Runtime pin for Python 3.10.
 
-The four trained NPZ files are release inputs kept outside Git. Place them in `data/cache` or set `DECKADENCE_SCANNER_MODELS` to their directory. A fresh checkout can reuse the four NPZ files from the previous matching release under `_internal/scanner/models`. Development checkouts still recognize the older `scanner-*-v1.npz` names. Newly trained files use the names above.
+Git tracks all four trained Deckadence models in `scanner/models/`. A fresh clone includes the models. The app, training commands and release builder use that directory by default. Set `DECKADENCE_SCANNER_MODELS` to use a separate model directory for experiments. The two RapidOCR models come from the installed dependency.
 
-The builder verifies the six inputs. The four Deckadence training commands record a checksum beside each finished model. A new training run in the development cache is picked up on the next build. The two RapidOCR inputs keep their pinned checksums.
+The builder verifies all six inputs. Each training command writes a `.npz.sha256` checksum beside the model. When publishing new weights, commit the updated model and its checksum together so a fresh checkout can verify the same files. The two RapidOCR inputs keep their pinned checksums.
 
 The builder merges compatible public artwork, printing details and title references from the development index into staged copies of the models. It excludes personal corrections, camera photos, preferences and the database itself. The six models and their checksum manifest ship in `_internal/scanner/models`. The packaged scanner verifies the staged files during the build. The source models remain intact.
 
