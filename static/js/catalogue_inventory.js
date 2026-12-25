@@ -76,33 +76,42 @@ async function api(url,body){
   if(!response.ok||!data?.ok)throw Error(data?.message||"Could not reach the catalogue. Try again.");
   return data;
 }
+function readColors(raw){
+  try{
+    const value=JSON.parse(raw);
+    if(Array.isArray(value))return value;
+  }catch{}
+  return null;
+}
 function register(cards){
-  for(const [uid,oracle,name,code,no,rarity,type,cost,mana_value,identity,setName,icon,description,digital,dual,surge,implicitFinish=0,scryfallId="",styles=[],treatments=[]] of cards){
-    let colors="";
-    try{colors=JSON.parse(identity||"[]").join("");}catch{}
+  for(const [uid,oracle,name,code,no,rarity,type,cost,mana_value,identity,setName,icon,description,digital,dual,surge,implicitFinish=0,scryfallId="",styles=[],treatments=[],frontOnly,colorsJson] of cards){
     const set=setName||code||"Unknown set",card_name=name||"Printing unavailable",type_line=type||"";
     const text=fold([card_name,code,'#'+no,code+no,set,type_line].join(' '));
     byID.set(uid,{uid,oracle:oracle||uid,card_name,code:code||"",no:no||"",rarity:rarity||"",type_line,
-      cost:cost||"",mana_value,digital:!!digital,dual:!!dual,surge:!!surge,implicitFinish,scryfallId:scryfallId||"",styles,treatments,colors,color_identity_json:[...colors],set,icon,text});
+      cost:cost||"",mana_value,digital:!!digital,dual:!!dual,frontOnly,surge:!!surge,implicitFinish,scryfallId:scryfallId||"",styles,treatments,
+      colors:readColors(colorsJson),color_identity_json:readColors(identity)||[],set,icon,text});
     if(code)sets[code]=[set,icon];
     rules[oracle||uid]=description;
   }
 }
+const scanReceipts=new Set();
 async function load(){
   const data=await api(base+"/state");
   Object.assign(decks,data.decks);
   Object.assign(destinations,data.destinations);
   binders=data.binders;revision=data.revision;
+  for(const token of data.scanReceipts||[]) scanReceipts.add(token);
   register(data.cards);
   for(const [id,uid,qty,status,finish,binder,tags,order,assign] of data.rows)
     lots.set(id,{id,uid,qty,status,quality:data.qualities?.[id]||"NM",finish:finish||byID.get(uid)?.implicitFinish||0,binder,tags,order,assign,unavailable:0,setAssign:{},...data.reservations?.[id]});
 }
-async function commit(changes,label,nextBinders=binders,add=false){
+async function commit(changes,label,nextBinders=binders,add=false,scanReceipt){
   if(busy)throw Error("Wait for the current edit to finish.");
   busy=true;
   try{
     const input=Object.fromEntries(changes);
-    const data=await api(base+"/change",{revision,binders:nextBinders,changes:input,add});
+    const data=await api(base+"/change",{revision,binders:nextBinders,changes:input,add,scanReceipt});
+    if(scanReceipt)scanReceipts.add(scanReceipt.token);
     // Undo captures one previous row per actual destination, including a
     // batch with several scans of the same printing.
     if(data.quantities)changes=Object.entries(data.quantities).map(([id,qty])=>
@@ -166,20 +175,77 @@ function match(l,scope,id,includeSubfolders) {
 }
 // Same collation as card_sorting.js, allocated once for a large list.
 const alphabetical=new Intl.Collator(undefined,{numeric:true,sensitivity:"base"});
+// The incoming rows already follow the user's sort, including live prices.
+// Partition them without reordering or duplicating entries inside each group.
+const groupOptions=[
+  ["none","No Grouping"],["set","Set Code"],["rarity","Rarity"],["type","Type"],
+  ["subtype","SubType"],["color","Color"],["identity","Color Identity"],
+  ["mana","Mana Value"],["alpha","Alphabetical"]
+];
+const rarityOrder=["Mythic","Rare","Uncommon","Common","Special","Bonus","Basic"];
+const typePriority=["Land","Creature","Planeswalker","Instant","Sorcery","Artifact","Enchantment","Battle","Kindred","Tribal"];
+const colorNames={W:"White",U:"Blue",B:"Black",R:"Red",G:"Green"};
+const colorOrder=Object.keys(colorNames);
+function groupInfo(p,mode){
+  const missing={label:"Unknown",rank:Infinity};
+  switch(mode){
+    case "set":return p.code?{label:p.code.toUpperCase(),detail:p.set}:missing;
+    case "rarity":{
+      const name=p.rarity.toLowerCase().replace("mythic rare","mythic");
+      const rank=rarityOrder.findIndex(r=>r.toLowerCase()===name);
+      return rank<0?missing:{label:rarityOrder[rank],rank};
+    }
+    case "type":case "subtype":{
+      // Use the front face and keep compound subtypes together (e.g. Human Knight).
+      const [types,subtype]=p.type_line.split("//",1)[0].trim().split(/\s+[—–-]\s+/,2);
+      if(mode==="subtype")return subtype?{label:subtype}:{label:"No subtype",rank:Infinity};
+      const words=types.split(/\s+/);
+      const type=typePriority.find(t=>words.includes(t));
+      return {label:type||"Other"};
+    }
+    case "color":case "identity":{
+      const colors=mode==="color"?p.colors:p.color_identity_json;
+      if(!colors)return missing;
+      const keys=colorOrder.filter(c=>colors.includes(c));
+      if(!keys.length)return {label:"Colorless",rank:colorOrder.length+1};
+      return {label:keys.map(c=>colorNames[c]).join(" / "),rank:keys.length,
+        order:keys.map(c=>colorOrder.indexOf(c)).join("")};
+    }
+    case "mana":{
+      if(p.mana_value==null||p.mana_value===""||!Number.isFinite(+p.mana_value))return missing;
+      return {label:"Mana Value "+Number(p.mana_value),rank:Number(p.mana_value)};
+    }
+    case "alpha":{
+      const initial=fold(p.card_name)[0]?.toUpperCase();
+      if(!initial)return missing;
+      if(/[0-9]/.test(initial))return {label:"0–9",rank:-1};
+      return /\p{L}/u.test(initial)?{label:initial}:{label:"#",rank:1};
+    }
+  }
+}
+function groupRows(rows,mode){
+  const groups=new Map();
+  for(const entry of rows){
+    const info=groupInfo(byID.get(entry.uid),mode);
+    if(!groups.has(info.label))groups.set(info.label,{...info,entries:[]});
+    groups.get(info.label).entries.push(entry);
+  }
+  return [...groups.values()].sort((a,b)=>(a.rank??0)-(b.rank??0)||alphabetical.compare(a.order??a.label,b.order??b.label));
+}
 // Same color choices as the Current Set filters, using the cached identity.
 function matchesColors(p,values){
-  const multi=p.colors.length>1, land=p.type_line.includes("Land");
+  const identity=p.color_identity_json,multi=identity.length>1,land=p.type_line.includes("Land");
   if(values.includes("land")&&land)return true;
-  if(!p.colors.length)return !land&&values.includes("colorless");
-  if(!multi)return values.includes(p.colors);
+  if(!identity.length)return !land&&values.includes("colorless");
+  if(!multi)return values.includes(identity[0]);
   if(values.includes("multi_any"))return true;
   const picked=values.filter(v=>v.length===1);
-  if(values.includes("multi_has_selected")&&(!picked.length||picked.some(v=>p.colors.includes(v))))return true;
-  return values.includes("multi_selected")&&(!picked.length||p.color_identity_json.every(v=>picked.includes(v)));
+  if(values.includes("multi_has_selected")&&(!picked.length||picked.some(v=>identity.includes(v))))return true;
+  return values.includes("multi_selected")&&(!picked.length||identity.every(v=>picked.includes(v)));
 }
 const manaTests={"=":(x,y)=>x===y,"<=":(x,y)=>x<=y,">=":(x,y)=>x>=y,"<":(x,y)=>x<y,">":(x,y)=>x>y};
 function results({scope,id,filters,q,sort}){
-  const terms=words(q);
+  const terms=words(q),typeTerms=words(filters.subtype||"");
   const codes=filters.set?.toUpperCase().split(",").map(s=>s.trim()).filter(Boolean);
   const manaTest=filters.mana!==""&&filters.mana!=null?manaTests[filters.operator||"="]:null;
   const quantities=new Map();
@@ -208,6 +274,10 @@ function results({scope,id,filters,q,sort}){
     if(codes?.length&&!codes.includes(p.code.toUpperCase()))continue;
     if(filters.rarity?.length&&!filters.rarity.includes(p.rarity))continue;
     if(filters.type && !p.type_line.split(' — ')[0].includes(filters.type))continue;
+    if(typeTerms.length){
+      const line=fold(p.type_line);
+      if(!typeTerms.every(term=>line.includes(term)))continue;
+    }
     if(filters.color?.length&&!matchesColors(p,filters.color))continue;
     if(terms.length && !terms.every(t=>p.text.includes(t) || fold(l.tags.join(" ")).includes(t)))continue;
     out.push(l);
@@ -232,8 +302,8 @@ function switchDefaults(previous,binder,current,filters=[],status=0){
   const inherited=new Set((binders[previous]?.defaultTags||[]).map(fold));
   return defaultsFor(binder,[...filters,...current.filter(t=>!inherited.has(fold(t)))],status);
 }
-window.CatalogueInventory={binderTree,binderPath,defaultsFor,switchDefaults,lots,byID,sets,rules,palette,decks,destinations,finishes,statuses,inDecks,inSets,amount,used,includesUpgrades,available,free,
-  treatmentOptions,matchesTreatment,fold,words,slug,summary,results,commit,revert,load,loadArtwork,newId,switched,
+window.CatalogueInventory={scanReceipts,binderTree,binderPath,defaultsFor,switchDefaults,lots,byID,sets,rules,palette,decks,destinations,finishes,statuses,inDecks,inSets,amount,used,includesUpgrades,available,free,
+  treatmentOptions,matchesTreatment,fold,words,slug,summary,results,groupOptions,groupRows,commit,revert,load,loadArtwork,newId,switched,
   get revision(){return revision;},get binders(){return binders;},
   get undo(){return undo;},get busy(){return busy;}};
 })();

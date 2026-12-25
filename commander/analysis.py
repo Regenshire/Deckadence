@@ -116,7 +116,7 @@ def _reports(report, allow_scrycheck):
     return results
 
 
-def snapshot(db, deck_id, payload, *, allow_scrycheck=False):
+def snapshot(db, deck_id, payload, *, allow_scrycheck=False, upgrades=False):
     deck = db.execute("""SELECT deck_name,deck_format FROM decks
                          WHERE deck_id=? AND status='active'""", (deck_id,)).fetchone()
     if deck is None:
@@ -158,6 +158,9 @@ def snapshot(db, deck_id, payload, *, allow_scrycheck=False):
                   type="", plan="", providers={}, bracketOverride=None, art="",
                   commander=" & ".join(c["card_name"] for c in leaders),
                   identity="".join(k for k in "WUBRG" if k in identity) or ("C" if identity_known else ""))
+    if upgrades:
+        result["side"] = [_card(*row, metadata, faces) for row in side]
+        return result
     # A fresh installation can open Builder before the optional report module.
     if commander and db.execute("SELECT 1 FROM pragma_table_info('deck_commander_reports') "
                                 "WHERE name='bracket_override'").fetchone():

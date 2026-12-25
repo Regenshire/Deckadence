@@ -814,6 +814,7 @@ function send(options=false) {
   if (options && !roster) toggle.click();
 }
 const deckAnalysis=window.DeckAnalysis.init({
+  onUpgrade:()=>load(),
   getDeckId:()=>deck.id,
   getProvider:()=>provider,
   openBuilder:id=>{ location.href=builderURL(id); },

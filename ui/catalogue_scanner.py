@@ -206,13 +206,14 @@ def binder_page():
     from hashlib import blake2s
 
     frame = decode()
-    from scanner.binder import pockets
+    from scanner.binder import pockets, tracking_sample
     import cv2 as cv
     cards = []
     for points, crop in pockets(frame):
         ok, photo = cv.imencode(".jpg", crop, [cv.IMWRITE_JPEG_QUALITY, 97])
         if ok:
             cards.append({"points": points, "jpeg": b64encode(photo).decode("ascii"),
+                          "tracking": tracking_sample(crop),
                           "signature": blake2s(photo, digest_size=16).hexdigest()})
     return jsonify(cards=cards, ratio=frame.shape[1] / frame.shape[0])
 
@@ -330,7 +331,8 @@ def classify(image, *, compare_art):
         physical = reply.get("finish") or {}
         reply["finish"] = (dict(physical, allowed=()) if physical.get("reason") in
                            ("camera_separator", "separator") else None)
-        reply["evidence"] = "standard_printing"
+        if reply["evidence"] != "title_only":
+            reply["evidence"] = "standard_printing"
     if result.get("appearance"):
         reply["appearance"] = result["appearance"]
         reply["learning"] = enabled

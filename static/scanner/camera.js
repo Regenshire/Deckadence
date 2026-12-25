@@ -187,13 +187,13 @@ function difference(a,b) {
 }
 // Check the whole guide, including outer pockets. A page turn must settle
 // before another photo can enter the reader. Ignore exposure changes.
-function pageChanged(current) {
-  if(!previous) return true;
+function pageChanged(current,reference) {
+  if(!reference) return true;
   // Compare patches so a new card entering at the edge is enough to scan.
   for(let top=0;top<66;top+=11) for(let left=0;left<48;left+=8) {
     let sum=0,squares=0;
     for(let j=top;j<top+11;j++) for(let k=left;k<left+8;k++) {
-      const delta=current.values[j*48+k]-previous.values[j*48+k];
+      const delta=current.values[j*48+k]-reference.values[j*48+k];
       sum+=delta;squares+=delta*delta;
     }
     if(squares/88-(sum/88)**2>27**2) return true;
@@ -202,18 +202,24 @@ function pageChanged(current) {
 }
 function watchPage(current,now) {
   // Clear old outlines immediately while the AI finishes the previous view.
-  const moving=current.contrast<9 || pageChanged(current);
-  view.classList.toggle("panning",moving && !readingFrame);
-  if(readingFrame || now<retryAt || !canWatch()) return;
-  if(!moving || current.contrast<9) {
-    if(still) {still=null;instructions();}
-    if(current.contrast<9) {previous=null;markCards();}
+  const blank=current.contrast<9;
+  const changed=blank || pageChanged(current,previous);
+  view.classList.toggle("panning",changed && !readingFrame);
+  if(readingFrame || now<retryAt) return;
+  const available=canWatch();
+  if(!changed || blank) {
+    if(still && available) instructions();
+    still=null;
+    if(blank && available) {previous=null;markCards();}
     return;
   }
-  if(!still || difference(still,current)>13) {
-    if(!still) {markCards();cue("wait","expand","Finding cards…");}
+  // A moving card at the edge can disappear in a whole-frame average.
+  // Track settling locally while the previous page is still being read.
+  // Only the thumbnail is kept until the reader is ready.
+  if(pageChanged(current,still)) {
+    if(!still && available) {markCards();cue("wait","expand","Finding cards…");}
     still=current;stableAt=now;
-  } else if(now-stableAt>=140) {
+  } else if(available && now-stableAt>=140) {
     takePage(current,true);
   }
 }
@@ -246,6 +252,7 @@ async function takePage(current,auto) {
   }
 }
 function resetObservation() {
+  clearSpare();
   readingFrame=null;still=previous=null;emptyAt=stableAt=retryAt=retries=movingSince=0;
 }
 function stopWatching() {
@@ -261,6 +268,7 @@ function watch() {
     const now=performance.now();
     if(binder) return watchPage(current,now);
     if(current.contrast<7) {
+      clearSpare();
       emptyAt ||= now;
       if(now-emptyAt>=140 && (previous || still)) {
         previous=still=accepted=null;lastName="";retryAt=retries=movingSince=0;
@@ -271,6 +279,7 @@ function watch() {
     emptyAt=0;
     const same=difference(previous,current)<15;
     if(same && (!retryAt || now<retryAt)) {
+      clearSpare();
       if(movingSince && !readingFrame) {
         if(lastName) cue("good","circle-check","Already scanned","Move to the next card");
         else if(!retryAt) cue("","camera","Scan card","Press the blue button to keep a photo.");
@@ -279,6 +288,7 @@ function watch() {
       return;
     }
     if(difference(still,current)>9) {
+      clearSpare();
       still=current;stableAt=now;
       movingSince ||= now;
       if(!readingFrame) {
@@ -286,6 +296,9 @@ function watch() {
         else cue("wait","expand","Hold steady");
       }
       return;
+    }
+    if(!readingFrame && !spare && now-stableAt>=60 && now-stableAt<130) {
+      try {rememberFrame(current,now);} catch {clearSpare();}
     }
     if(now-stableAt<130 || readingFrame) return;
     const retry=!!retryAt && same;
@@ -303,7 +316,9 @@ async function readStill(current,retry) {
   readingFrame=token;
   cue("wait","spinner fa-spin","Reading card…");
   try {
-    const photo=await frame(retry && retries%2 ? .81 : 1);
+    // Keep the printed number and expansion symbol on every retry.
+    // The reader can try tighter views without losing the original pixels.
+    const photo=await frame(1,current);
     if(!token.valid()) return;
     if(!photo) throw Error("Empty frame");
     const result=await recognize(photo,token);
@@ -324,14 +339,15 @@ async function readStill(current,retry) {
       }
     } else if(previous===current) {
       retries++;
-      // A patterned playmat will never be low contrast. Once two different
-      // crops agree the previous card has gone, allow another copy by name.
+      // A patterned playmat will never be low contrast. Once two consecutive
+      // frames agree the previous card has gone, allow another copy by name.
       if(accepted && (result.empty || retries>=2) && difference(current,accepted)>32) {
         lastName="";accepted=null;
       }
       retryAt=performance.now()+(retries===1?320:retries===2?1400:5000);
-      if(result.empty) instructions();
-      else if(!retry) cue("wait","magnifying-glass","Checking the center…");
+      if(result.retryPrinting) cue("wait","expand","Checking printing…","Keep the set and card number in view.");
+      else if(result.empty) instructions();
+      else if(!retry) cue("wait","magnifying-glass","Checking again…");
       else cue("","expand","No match yet","Move closer. Auto scan will retry.");
     }
   } catch {
@@ -475,16 +491,62 @@ function inspection(open) {
   detailTimer=setInterval(renderDetail,100);
 }
 
-function frame(margin=1) {
+// During the normal settling interval keep one extra frame locally. Pick
+// one intact exposure by fine detail in the collector line on either end.
+// Never blend frames or send the spare image to the server.
+let spare=null;
+function clearSpare() {
+  if(spare) spare.image.width=spare.image.height=1;
+  spare=null;
+}
+function rememberFrame(current,now) {
+  const image=document.createElement("canvas");
+  drawFrame(image,1);
+  spare={image,current,now};
+}
+function footerDetail(image) {
+  const w=Math.min(400,Math.round(image.width*.45)),h=Math.min(155,Math.round(image.height*.17));
+  const ctx=image.getContext("2d");
+  function detail(x,y) {
+    const data=ctx.getImageData(x,y,w,h).data;
+    let sum=0;
+    for(let i=5;i<data.length-4;i+=4) {
+      if(i%(4*w)<4 || i%(4*w)>=4*w-4) continue;
+      const v=2*data[i]-data[i-4]-data[i+4];
+      // Clipping and compression speckles add little useful detail.
+      if(Math.abs(v)>12) sum+=Math.min(Math.abs(v)-12,85);
+    }
+    return sum;
+  }
+  return Math.max(detail(0,image.height-h),detail(image.width-w,0));
+}
+
+function drawFrame(out,margin) {
   if(!live() || video.readyState<2) throw Error("Camera not ready");
   const params=projection(), {w,h,factor}=params;
   const eh=guide.getBoundingClientRect().height;
   const regionH=eh*margin,regionW=binder?guide.getBoundingClientRect().width:regionH*672/936;
   // Preserve sensor detail even when the on-screen preview is small.
-  canvas.height=Math.max(80,Math.round(regionH/factor));
-  canvas.width=Math.max(58,Math.round(regionW/factor));
-  drawArea(canvas,params,x,y,regionW,regionH);
-  return new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",binder ? .96 : 1));
+  out.height=Math.max(80,Math.round(regionH/factor));
+  out.width=Math.max(58,Math.round(regionW/factor));
+  drawArea(out,params,x,y,regionW,regionH);
+}
+function frame(margin=1,current=null) {
+  drawFrame(canvas,margin);
+  let chosen=canvas;
+  if(current && spare && margin===1 && performance.now()-spare.now<180 &&
+     canvas.width===spare.image.width && canvas.height===spare.image.height &&
+     difference(current,spare.current)<6) {
+    try {
+      if(footerDetail(spare.image)>footerDetail(canvas)*1.12) chosen=spare.image;
+    } catch { /* Still send the current frame if pixel reads are unavailable. */ }
+  }
+  const earlier=spare;
+  spare=null;
+  return new Promise(resolve=>chosen.toBlob(blob=>{
+    if(earlier) earlier.image.width=earlier.image.height=1;
+    resolve(blob);
+  },"image/jpeg",binder ? .96 : 1));
 }
 // The shutter always takes its own photo, including while AI is busy.
 async function take() {
@@ -525,6 +587,7 @@ function align(value) {
   if(value) toast("Drag the frame over the scan area");
 }
 function pause(value) {
+  clearSpare();
   paused=value;
   if(!value) {
     still=null;

@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from db import price_history
 from db.card_finishes import automatic_finish, printing_finishes
-from db.card_treatments import printing_treatments, scene_printings
+from db.card_treatments import has_named_back, printing_treatments, scene_printings
 from db.market_prices import CARD_QUALITIES
 from db.database import (get_db_connection, ensure_isolation_storage_schema,
                          catalogue_printing_condition, clone_alternate_image_scope, get_custom_draft_digital_set_sql)
@@ -21,6 +21,10 @@ def ensure_schema():
                 revision INTEGER NOT NULL DEFAULT 0, binders TEXT NOT NULL DEFAULT '[]'
             );
             INSERT OR IGNORE INTO catalogue_state(singleton) VALUES (1);
+            -- Last successful scan per browser. No scan data or photos here.
+            CREATE TABLE IF NOT EXISTS catalogue_scan_receipts (
+                client TEXT PRIMARY KEY, token TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS catalogue_entries (
                 position INTEGER PRIMARY KEY AUTOINCREMENT,
                 entry_id TEXT NOT NULL UNIQUE, card_uuid TEXT NOT NULL,
@@ -115,7 +119,7 @@ def _cards(db, ids=None):
                s.set_name, s.local_icon_svg_path, g.oracle_text,
                {get_custom_draft_digital_set_sql('c.set_code', card_name_sql='c.card_name')},
                c.is_dual_faced, instr(c.promo_types_json, '"surgefoil"')>0, c.scryfall_id,
-               c.layout, c.border_color, c.is_full_art, c.frame_effects_json, c.promo_types_json
+               c.layout, c.border_color, c.is_full_art, c.frame_effects_json, c.promo_types_json, c.colors_json
         FROM ({source}) AS wanted
         LEFT JOIN chaos_cards c ON c.card_uuid=wanted.card_uuid
         LEFT JOIN sets s ON s.set_code=c.set_code
@@ -124,10 +128,11 @@ def _cards(db, ids=None):
     """, args)
     cards = []
     for row in rows:
-        *info, surge, sid, layout, border, full_art, effects, promos = row
+        *info, dual, surge, sid, layout, border, full_art, effects, promos, colors = row
         styles, foils = printing_treatments(scenes, info[0], info[3], info[4], layout, border,
                                            full_art, effects, promos)
-        cards.append((*info, surge, automatic_finish(finishes, sid, surge), sid, styles, foils))
+        cards.append((*info, dual, surge, automatic_finish(finishes, sid, surge), sid, styles, foils,
+                      has_named_back(layout, dual), colors))
     return cards
 
 
@@ -172,7 +177,8 @@ def snapshot():
         qualities = dict(db.execute("SELECT entry_id,quality FROM catalogue_entries WHERE removed=0 AND quality<>'NM'"))
         return dict(revision=state["revision"], binders=json.loads(state["binders"]), qualities=qualities,
                     decks=decks, rows=rows, cards=_cards(db), destinations=_sets(db),
-                    reservations=_reservations(db))
+                    reservations=_reservations(db),
+                    scanReceipts=[row[0] for row in db.execute("SELECT token FROM catalogue_scan_receipts")])
 
 
 def _strings(values, field):
@@ -300,6 +306,7 @@ def change(payload):
     binders = payload.get("binders")
     if not isinstance(binders, list) or any(
             not isinstance(b, dict) or not isinstance(b.get("includeInUpgrades", True), bool)
+            or not isinstance(b.get("showSubfolders", False), bool)
             or not isinstance(b.get("priceHistory", False), bool)
             or b.get("historyInterval", "Week") not in price_history.INTERVALS
             or not _integer(b.get("defaultStatus", 0), 0, 2)
@@ -337,6 +344,7 @@ def change(payload):
         **({"iconColor": b["iconColor"]} if b.get("iconColor") else {}),
         **({"order": b["order"]} if "order" in b else {}),
         "includeInUpgrades": b.get("includeInUpgrades", True),
+        "showSubfolders": b.get("showSubfolders", False),
         "priceHistory": b.get("priceHistory", False),
         "historyInterval": b.get("historyInterval", "Week"),
         "defaultStatus": b.get("defaultStatus", 0), "defaultFinish": b.get("defaultFinish", 0),
@@ -352,6 +360,20 @@ def change(payload):
         destinations = _sets(db)
         reservations = _reservations(db)
         merged = {}
+        receipt = payload.get("scanReceipt")
+        if receipt is not None:
+            if (payload.get("add") is not True or not changes or not isinstance(receipt, dict)
+                    or any(not isinstance(receipt.get(k), str) or not re.fullmatch("[a-f0-9]{32}", receipt[k])
+                           for k in ("client", "token"))):
+                raise ValueError("Invalid scan receipt.")
+            # Commit with the inventory update, including when every copy merges
+            # into an older entry and none of the submitted IDs survives.
+            saved = db.execute("SELECT token FROM catalogue_scan_receipts WHERE client=?",
+                               (receipt["client"],)).fetchone()
+            if saved and saved[0] == receipt["token"]:
+                raise StaleCatalogue("This scan batch was already added. Reload the catalogue.")
+            db.execute("INSERT OR REPLACE INTO catalogue_scan_receipts VALUES (?, ?)",
+                       (receipt["client"], receipt["token"]))
         if payload.get("add") is True:
             changes, merged = _add_copies(db, changes, decks, binders, destinations)
         # An undo can resurrect only rows removed by the immediately previous transaction.

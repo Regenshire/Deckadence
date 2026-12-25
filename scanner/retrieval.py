@@ -37,6 +37,7 @@ class Reading:
     review_border: str = ""
     review_year: str = ""
     review_artists: tuple[str, ...] = ()
+    promo_indicator: bool = False
 
 
 def _title(value):
@@ -110,6 +111,7 @@ class _Printing:
     aliases: tuple[str, ...] = ()
     border: str = ""
     frame: str = ""
+    promo: bool = False
 
     def codes(self):
         return (self.code, self.original_code, self.alternate_code)
@@ -171,8 +173,11 @@ class PrintingIndex:
         block_sources = defaultdict(list)
         promo_blocks = {}
         columns = {row[1] for row in db.execute("PRAGMA table_info(sets)")}
+        promo_sets = set()
         if "set_type" in columns:
-            self._standard_sets = {code for code, kind in db.execute("SELECT set_code, set_type FROM sets")
+            kinds = dict(db.execute("SELECT set_code, set_type FROM sets"))
+            promo_sets = {_code(code) for code, kind in kinds.items() if kind == "promo"}
+            self._standard_sets = {code for code, kind in kinds.items()
                                    if kind in ("core", "expansion", "commander", "duel_deck", "masters")}
         if {"set_code", "set_block", "set_type"} <= columns:
             for code, block, kind in db.execute("SELECT set_code, set_block, set_type FROM sets"):
@@ -215,12 +220,19 @@ class PrintingIndex:
                 original = re.fullmatch(r"([A-Z0-9]+)-(.+)", number) if code == "PLST" else None
                 source, source_number = original.groups() if original else ("", "")
                 token = "token" in (layout or "") or "Token" in (types or "").split(" — ")[0].split()
+                # A P in the rarity slot is separate from both overprinted
+                # stamps and the collector suffix used for promo packs.
+                promo_face = (code in promo_sets or '"buyabox"' in (promo or "")
+                              or '"bundle"' in (promo or "") or '"storechampionship"' in (promo or "")
+                              or '"promopack"' in (promo or ""))
                 card = _Printing(uid, name, code, number, layout or "", token,
                                  source, source_number, set_code(alt) if set_code(alt) != code else "",
                                  '"planeswalkerstamped"' in (promo or ""),
                                  years.get(code, "") if '"datestamped"' in (promo or "") else "",
                                  finishes, aliases, "black" if border == "black" else
-                                 "white" if border == "white" else "", frame or "")
+                                 "white" if border == "white" else "", frame or "",
+                                 promo_face and '"datestamped"' not in (promo or "")
+                                 and '"planeswalkerstamped"' not in (promo or ""))
                 if idx is None:
                     idx = seen[key] = len(self._cards)
                     self._cards.append(card)
@@ -267,6 +279,10 @@ class PrintingIndex:
                 if any(self._cards[base].name == card.name and self._cards[base].code == code
                        for base in originals):
                     self._printed_variants[code, key].append(idx)
+                    if suffix and suffix[2] == "P" and card.silver_stamp and code != card.code:
+                        # Explicit 115p with a base set code still refers to
+                        # the stamped printing. Never manufacture this suffix.
+                        self._printed_variants[code, _unpadded(card.number)].append(idx)
         # Some printings are catalogued solely as 12a, 12b, etc. Even if
         # no plain 12 exists, a camera reading of 12 can identify the family.
         for (code, key, _), group in siblings.items():
@@ -349,6 +365,12 @@ class PrintingIndex:
         hidden = {i for i in exact if _hidden_number(self._cards[i].number) in keys} if older else set()
         pairs.update(hidden)
         pool = (exact & pairs) or (set(near) & pairs) or exact.union(near, pairs)
+        # Several different physical promotions share "P 0001 / PRM",
+        # including different illustrations of one title. The catalogue
+        # assigns these products their own codes and collector numbers.
+        shared_promo = reading.promo_indicator and code == "PRM" and bool(exact)
+        if shared_promo:
+            pool = exact
         ranked = []
         for idx in pool:
             card = self._cards[idx]
@@ -367,7 +389,11 @@ class PrintingIndex:
                 weak.append("similar_name")
             elif title:
                 conflicts.append("name")
-            if code:
+            if reading.promo_indicator and idx in exact and card.promo:
+                matches.append("promo_indicator")
+            if shared_promo:
+                weak.append("shared_promo_footer")
+            elif code:
                 (matches if code in card.codes() or idx in variants else conflicts).append("set_code")
             if idx in hidden:
                 weak.append("possible_reprint")
@@ -377,7 +403,7 @@ class PrintingIndex:
             if symbols:
                 (matches if symbols.intersection(card.codes()) or idx in symbol_variants
                  else conflicts).append("symbol")
-            if number:
+            if number and not shared_promo:
                 values = {card.number} - {""}
                 if card.original_code and (not code or code == card.original_code):
                     values.add(card.original_number)

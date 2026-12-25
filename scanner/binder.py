@@ -56,6 +56,12 @@ def _candidates(gray):
     yield cv.dilate(cv.Canny(blurred, 22, 66), np.ones((7, 7), np.uint8))
 
 
+def _faint_rims(gray):
+    # Recover faint sleeve rims against dark pages without joining adjacent cards.
+    soft = cv.GaussianBlur(gray, (5, 5), 1.1)
+    return cv.morphologyEx(cv.Canny(soft, 8, 26), cv.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+
+
 def _overlap(a, b):
     return cv.intersectConvexConvex(a, b)[0] / max(1, min(cv.contourArea(a), cv.contourArea(b)))
 
@@ -71,6 +77,22 @@ def _order_rows(cards):
         remaining = remaining[len(row):]
 
 
+def _has_peers(points, quads):
+    area = cv.contourArea(points)
+    axis = points[1] - points[0]
+    peers = []
+    for q in quads:
+        if not .75 * area < cv.contourArea(q) < 1.33 * area or _overlap(points, q) > .08:
+            continue
+        side = q[1] - q[0]
+        if abs(axis @ side) < .92 * np.linalg.norm(axis) * np.linalg.norm(side):
+            continue
+        if any(_overlap(q, other) < .08 for other in peers):
+            return True
+        peers.append(q)
+    return False
+
+
 def _contains_cards(points, quads):
     # Ignore a large rectangular sheet enclosing two separate cards.
     area = cv.contourArea(points)
@@ -78,7 +100,23 @@ def _contains_cards(points, quads):
     # neighbours must be distinct and substantially inside the proposal.
     inner = [q for q in quads if .07 * area < cv.contourArea(q) < .95 * area
              and _overlap(points, q) > .42]
-    return any(_overlap(a, b) < .08 for i, a in enumerate(inner) for b in inner[i + 1:])
+    if any(_overlap(a, b) < .08 for i, a in enumerate(inner) for b in inner[i + 1:]):
+        # The artwork and text box of one card can resemble two sideways
+        # cards. Prefer the outer outline if it matches neighbouring pockets.
+        if not _has_peers(points, quads):
+            return True
+    # A binder page or spread can itself have the proportions of one card.
+    # Look for at least three separate, similarly sized smaller cards inside
+    # it. Repeated outlines of one sleeve must only vote once.
+    small = [q for q in quads if .012 * area < cv.contourArea(q) <= .12 * area
+             and _overlap(points, q) > .90]
+    distinct = []
+    for q in sorted(small, key=cv.contourArea, reverse=True):
+        if all(_overlap(q, other) < .1 for other in distinct):
+            distinct.append(q)
+            if len(distinct) >= 3 and cv.contourArea(q) >= .42 * cv.contourArea(distinct[-3]):
+                return True
+    return False
 
 
 def _has_detail(center, points, quads):
@@ -154,6 +192,27 @@ def _sleeved_card(gray):
     return best
 
 
+def _trim_protrusion(points, quads):
+    """Avoid stretching one edge into glare shared with an adjacent pocket."""
+    area = cv.contourArea(points)
+    sizes = None
+    for inner in quads:
+        if not .80 * area < cv.contourArea(inner) < .95 * area or _overlap(points, inner) < .96:
+            continue
+        if sizes is None:
+            edges = np.roll(points, -1, axis=0) - points
+            sizes = np.linalg.norm(edges, axis=1)
+            normals = edges[:, ::-1] * np.float32([-1, 1]) / sizes[:, None]
+        delta = inner - points
+        mid = (delta + np.roll(delta, -1, axis=0)) * .5
+        shift = np.sum(mid * normals, axis=1) / np.roll(sizes, 1)
+        # Three matching sides and one displaced outward distinguish a
+        # connected reflection from a uniformly inset art or text frame.
+        if .065 < max(shift) < .15 and np.count_nonzero(np.abs(shift) < .04) == 3:
+            return inner
+    return points
+
+
 def locate(frame):
     h, w = frame.shape[:2]
     scale = min(1., 1500 / max(w, h))
@@ -162,7 +221,8 @@ def locate(frame):
     sh, sw = gray.shape
     area_min = max(4800, sw * sh * .008)
     quads = []
-    for mask in _candidates(gray):
+
+    def collect(mask, *, faint=False):
         contours, _ = cv.findContours(mask, cv.RETR_LIST, cv.CHAIN_APPROX_NONE)
         for contour in contours:
             area = cv.contourArea(contour)
@@ -176,7 +236,32 @@ def locate(frame):
             clipped = (points < 1.6) | (points > (sw - 2.6, sh - 2.6))
             if np.any(clipped & np.roll(clipped, 1, axis=0)):
                 continue
+            # A clipped corner can still produce a fitted four-sided
+            # outline. Check for a run of contour pixels on the frame.
+            if clipped.any():
+                edge = (contour <= 0) | (contour >= (sw - 1, sh - 1))
+                if np.count_nonzero(edge) > .12 * np.sqrt(area):
+                    continue
+            if faint:
+                margin = .05 * np.sqrt(area)
+                near = (points < margin) | (points > (sw - margin, sh - margin))
+                if np.any(near & np.roll(near, 1, axis=0)):
+                    continue
+                # A faint rim should only fill a gap, never replace a
+                # stronger outline or introduce a second copy of a card.
+                if any(.62 < area / cv.contourArea(q) < 1.62 and _overlap(points, q) > .65 for q in quads):
+                    continue
             quads.append(points)
+
+    for mask in _candidates(gray):
+        collect(mask)
+    collect(_faint_rims(gray), faint=True)
+    if len(quads) >= 2:
+        # Reflections can cut a sleeve border into several disconnected
+        # segments. Use local contrast to fill gaps on multi-card pages.
+        adaptive = cv.adaptiveThreshold(cv.GaussianBlur(gray, (5, 5), .9), 255,
+                                        cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY, 41, 1)
+        collect(adaptive, faint=True)
     chosen = []
     for points in sorted(quads, key=cv.contourArea, reverse=True):
         if any(_overlap(points, q) > .42 for q in chosen) or _contains_cards(points, quads):
@@ -196,7 +281,22 @@ def locate(frame):
             if _has_detail(crop[20:-20, 14:-14], points, quads):
                 chosen.append(points)
     for points in _order_rows(chosen):
-        yield points / scale
+        yield _trim_protrusion(points, quads) / scale
+
+
+def tracking_sample(crop):
+    """A small luminance map for matching adjacent views, independent of exposure."""
+    from base64 import b64encode
+
+    gray = cv.cvtColor(crop, cv.COLOR_BGR2GRAY)
+    small = cv.resize(gray, (32, 44), interpolation=cv.INTER_AREA)
+    # Compare sharpness at constant scale so getting closer or bringing a
+    # sleeve into focus triggers a fresh read, even for familiar artwork.
+    detail = cv.resize(gray, (192, 268), interpolation=cv.INTER_AREA)
+    center = detail[22:-22, 16:-16]
+    sharpness = cv.absdiff(center, cv.GaussianBlur(center, (5, 5), 1.)).mean()
+    return dict(luma=b64encode(small).decode("ascii"), detail=round(float(sharpness), 2),
+                width=gray.shape[1])
 
 
 def pockets(frame):

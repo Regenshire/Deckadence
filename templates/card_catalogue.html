@@ -31,7 +31,7 @@
 <link rel="stylesheet" href="{{ url_for('static',filename='commander/studio.css',v='analysis-1') }}">
 <link rel="stylesheet" href="{{ url_for('static',filename='css/card_views.css') }}">
 <link rel="stylesheet" href="{{ url_for('static',filename='css/card_effects.css',v='catalogue-1') }}">
-<link rel="stylesheet" href="{{ url_for('static',filename='css/card_collection.css',v='collection-helper-1') }}">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/card_collection.css',v='catalogue-groups-1') }}">
 <link rel="stylesheet" href="{{ url_for('static',filename='css/catalogue_history.css',v='1') }}">
 <div id="shell" inert>
 <main>
@@ -135,12 +135,12 @@
 {% endif %}
 <script src="{{ url_for('static',filename='commander/reports.js') }}"></script>
 <script src="{{ url_for('static',filename='js/card_sorting.js') }}"></script>
-<script src="{{ url_for('static',filename='js/catalogue_inventory.js',v='catalogue-treatment-1') }}"></script>
+<script src="{{ url_for('static',filename='js/catalogue_inventory.js',v='catalogue-groups-1') }}"></script>
 <script src="{{ url_for('static',filename='js/catalogue_prices.js',v='3') }}"></script>
-{% for script in ['lens','camera','phone_host','sounds','binder','scanner'] %}
-<script src="{{ url_for('static',filename='scanner/' ~ script ~ '.js',v='scan-binder-3') }}"></script>
+{% for script in ['lens','camera','phone_host','sounds','binder','draft','scanner'] %}
+<script src="{{ url_for('static',filename='scanner/' ~ script ~ '.js',v='scan-binder-9') }}"></script>
 {% endfor %}
 <script src="{{ url_for('static',filename='js/collection_helper.js',v='catalogue-treatment-1') }}"></script>
 <script src="{{ url_for('static',filename='js/catalogue_history.js',v='1') }}"></script>
-<script src="{{ url_for('static',filename='js/card_collection.js',v='catalogue-history-1') }}"></script>
+<script src="{{ url_for('static',filename='js/card_collection.js',v='catalogue-groups-1') }}"></script>
 {% endblock %}

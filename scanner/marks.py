@@ -2,6 +2,7 @@
 from functools import lru_cache
 from pathlib import Path
 
+import cv2 as cv
 import numpy as np
 from PIL import Image
 
@@ -55,18 +56,52 @@ def scores(photos, layers, windows=WINDOWS):
     return raw / raw.sum(axis=1,keepdims=True)
 
 
-def detect(photo, top, weights):
-    """Return strong positive evidence only. A missed stamp is not evidence."""
-    if weights is None or min(photo.shape[:2]) < 305 or not .035 < top < .13:
+def detect(photo, top, weights, *, compare_ordinary=False, strong_corner=False, compare_date=False):
+    """Only score ordinary when comparing already verified, near-tied faces."""
+    if weights is None or min(photo.shape[:2]) < 175 or not .035 < top < .13:
         return None
-    image = Image.fromarray(photo[:,:,::-1])
+    # Pillow copies a negative-stride array one channel at a time.
+    image = Image.fromarray(cv.cvtColor(photo, cv.COLOR_BGR2RGB))
     width,height = image.size
     # Require agreement after a slight change of framing.
     views = [image, image.crop((round(.008*width),round(.008*height),
                                 round(.992*width),round(.992*height)))]
     chances = scores(views, weights)
     index = int(chances[0].argmax())
-    if index and chances[:,index].min() >= .97:
+    # A small binder crop must show the same stamp with high confidence
+    # at both scales. A blurry absence of a mark is never evidence.
+    size = min(width, height)
+    threshold = .998 if size < 220 else .99 if size < 305 else .97
+    # Only resolve a date on a known, nearly identical pair. The date
+    # can be faint under a sleeve, but both views must still agree.
+    if (compare_date and size >= 350 and chances[:, 2].min() >= .80
+            and chances[:, 2].max() >= .90):
+        return "datestamped"
+    # At binder scale a faint date can disappear in reflected light. Only
+    # retry a close ordinary/date pair when both original crops still see it.
+    if (compare_date and size < 350 and chances[:, 2].min() >= .80
+            and chances[:, 2].max() >= .90):
+        lab = cv.cvtColor(photo, cv.COLOR_BGR2LAB)
+        lab[:, :, 0] = cv.createCLAHE(2.5, (8, 8)).apply(lab[:, :, 0])
+        enhanced = Image.fromarray(cv.cvtColor(lab, cv.COLOR_LAB2RGB))
+        if scores([enhanced], weights)[0, 2] >= .97:
+            return "datestamped"
+    # The lower-right art patch has its own comparison with these two
+    # exact printings. Require high confidence to displace that choice.
+    if strong_corner and index in (0, 1):
+        threshold = max(threshold, .995)
+        if chances[:, index].min() < threshold:
+            return None
+    if compare_ordinary and size >= 305 and chances[:,0].min() >= .90:
+        return KINDS[0]
+    if compare_ordinary and size >= 305 and chances[:, 0].min() >= .82 and chances[:, 0].max() >= .88:
+        # A stamp near the edge may be partially cropped. Verify its absence
+        # on a slightly wider view before preferring a regular printing.
+        dx, dy = round(.008 * width), round(.008 * height)
+        wider = image.crop((-dx, -dy, width + dx, height + dy))
+        if scores([wider], weights)[0, 0] >= .95:
+            return KINDS[0]
+    if index and chances[:,index].min() >= threshold:
         return KINDS[index]
     return None
 
@@ -85,7 +120,7 @@ def family(code, number, label):
     return code,number
 
 
-def prioritize(items, labels, photo, top, weights, layout):
+def prioritize(items, labels, photo, top, weights, layout, *, close=(), strong_corner=False):
     """Reorder review suggestions without dropping alternatives or changing status."""
     def item_kind(item):
         return labels.get(item["card_uuid"])
@@ -97,11 +132,16 @@ def prioritize(items, labels, photo, top, weights, layout):
     relatives = [item for item in items if item_kind(item) and key(item)==group]
     if len({item_kind(item) for item in relatives}) < 2:
         return items
-    label = detect(photo,top,weights)
+    close_kinds = {item_kind(c) for c in relatives if c["card_uuid"] in close}
+    label = detect(photo, top, weights, compare_ordinary=bool(close), strong_corner=strong_corner,
+                   compare_date={"ordinary", "datestamped"} <= close_kinds)
     proposed = [item for item in relatives if item_kind(item)==label]
     if len(proposed)!=1:
         return items
-    if layout is not None:
+    if label == "ordinary":
+        if items[0]["card_uuid"] not in close or proposed[0]["card_uuid"] not in close:
+            return items
+    elif layout is not None:
         layout["mark"] = label
     return [proposed[0], *(item for item in items if item is not proposed[0])]
 

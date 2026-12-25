@@ -40226,7 +40226,8 @@ from commander.guidance import start_monitor as start_commander_guidance_monitor
 from commander.library import ensure_schema as ensure_commander_schema
 register_commander_routes(app, get_request_config, get_print_export_defaults_from_config,
                           set_request_print_export_overrides_from_form, build_chaos_pack_pdf,
-                          build_inline_pdf_response, begin_print_export_progress, update_print_export_progress)
+                          build_inline_pdf_response, begin_print_export_progress, update_print_export_progress,
+                          builder_payload=get_fresh_deckbuilder_ajax_payload)
 
 from secret_lair_sync import secret_lair_sync
 

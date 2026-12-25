@@ -4,7 +4,7 @@ const finishes = ["", "foil", "etched"];
 const moxHeader = ["Count","Tradelist Count","Name","Edition","Condition","Language","Foil","Tags",
   "Last Modified","Collector Number","Alter","Proxy","Purchase Price"];
 const archHeader = ["Quantity","Name","Finish","Condition","Date Added","Language","Purchase Price",
-  "Tags","Edition Name","Edition Code","Multiverse Id","Scryfall ID","Collector Number"];
+  "Tags","Edition Name","Edition Code","Multiverse Id","Scryfall ID","MTGO ID","Collector Number"];
 const customFields = {
   quantity:"Quantity", name:"Card", code:"Set code", number:"Collector number", set:"Set name",
   finish:"Finish", quality:"Card quality", status:"Status", binder:"Binder", tags:"Tags",
@@ -14,10 +14,12 @@ const customFields = {
 };
 const sum = rows => rows.reduce((n,r)=>n+r.quantity,0);
 const tags = (r,arch) => [...new Set([...r.tags, ...(r.status==="Wish list"||arch&&r.status==="Proxy"?[r.status]:[])])].join(", ");
-const moxRow = r => [r.quantity,0,r.name,r.code.toLowerCase(),moxGrades[r.quality],"English",finishes[r.finish],
+// Both names are significant on a single face (split and Adventure cards).
+const platformName = r => r.frontOnly ? r.name.split(/\s*\/\/\s*/,1)[0] : r.name;
+const moxRow = r => [r.quantity,0,platformName(r),r.code.toLowerCase(),moxGrades[r.quality],"English",finishes[r.finish],
   tags(r,false),"",r.number,"False",r.status==="Proxy"?"True":"False",""];
-const archRow = r => [r.quantity,r.name,["Normal","Foil","Etched"][r.finish],r.quality==="DMG"?"D":r.quality,
-  "","EN","",tags(r,true),r.set,r.code.toLowerCase(),"",r.scryfall||"",r.number];
+const archRow = r => [r.quantity,platformName(r),["Normal","Foil","Etched"][r.finish],r.quality==="DMG"?"D":r.quality,
+  "","EN","",tags(r,true),r.set,r.code.toLowerCase(),"",r.scryfall||"","",r.number];
 
 function cell(value) {
   let s=String(value??"");
@@ -32,14 +34,23 @@ function table(header,rows,delimiter=",",showHeader=true) {
   return {header,rows,ext:delimiter==="\t"?"tsv":"csv",
     text:()=>delimited(showHeader?header:null,rows,delimiter)};
 }
-export function deckLines(entries) {
-  const lines=new Map();
+// Deck import is one card per line. Keep the full collector number and finish.
+// Moxfield uses the same full printing order as Chaos Draft, plus finish markers.
+const deckFormats = {
+  moxfield: {quantity:n=>String(n), set:code=>code.toUpperCase()},
+  archidekt: {quantity:n=>n+"x", set:code=>code.toLowerCase()}
+};
+const singleLine = value => String(value??"").replace(/[\r\n]+/g," ").trim();
+export function deckLines(entries,target="moxfield") {
+  const format=deckFormats[target],lines=new Map();
   for(const row of entries){
-    const printing=row.code?" ("+row.code.toUpperCase()+")"+(row.number?" "+row.number:""):"";
-    const key=row.name+printing+[""," *F*"," *E*"][row.finish];
+    const name=singleLine(platformName(row)),code=singleLine(row.code),number=singleLine(row.number);
+    const printing=code?" ("+format.set(code)+")"+(number?" "+number:""):"";
+    const finish=row.finish===1?" *F*":row.finish===2?" *E*":"";
+    const key=name+printing+finish;
     lines.set(key,(lines.get(key)||0)+row.quantity);
   }
-  return [...lines].map(([identity,n])=>n+" "+identity);
+  return [...lines].map(([identity,n])=>format.quantity(n)+" "+identity);
 }
 
 // Accept quoted fields, embedded line breaks, doubled quotes and a UTF-8 BOM.
@@ -100,7 +111,7 @@ export function compareMoxfield(entries,remote) {
     else left.set(key,{...item});
   }
   for(const row of entries){
-    if(!row.code||!row.number)throw Error("Every card needs a set code and collector number for comparison.");
+    if(!singleLine(row.code)||!singleLine(row.number))throw Error("Every card needs a set code and collector number for comparison.");
     const found=left.get(printingKey(row)),matched=Math.min(found?.quantity||0,row.quantity);
     if(found)found.quantity-=matched;
     if(matched<row.quantity)additions.push({...row,quantity:row.quantity-matched});
@@ -111,12 +122,15 @@ const extrasReport = rows => table(["Extra copies","Card","Set","Collector numbe
   rows.map(r=>[r.quantity,r.name,r.code,r.number,finishes[r.finish]||"normal",r.quality,r.language,r.status]));
 
 export function formatList(rows,target,options={}) {
-  if(options.mode==="list"){
-    const lines=deckLines(rows);
-    return {ext:"txt",lines,text:()=>lines.join("\r\n")+"\r\n"};
+  if(Object.hasOwn(deckFormats,target)){
+    // Collection import is a separate destination. A missing mode must always
+    // produce the same deck text as the default preview, clipboard and TXT.
+    if(options.mode==="collection"||options.mode==="compare"){
+      return target==="moxfield"?table(moxHeader,rows.map(moxRow)):table(archHeader,rows.map(archRow));
+    }
+    const lines=deckLines(rows,target);
+    return {ext:"txt",lines,text:()=>lines.join("\n")};
   }
-  if(target==="moxfield")return table(moxHeader,rows.map(moxRow));
-  if(target==="archidekt")return table(archHeader,rows.map(archRow));
   const fields=options.fields||Object.keys(customFields);
   return table(fields.map(k=>customFields[k]),rows.map(r=>fields.map(k=>k==="finish"?r.finishName:
     k==="tags"?r.tags.join(", "):r[k])),options.delimiter,options.header);
@@ -168,6 +182,11 @@ const copyText=async text=>{
 export function openExport({dialog,modal,inv,rows,selected,viewName,amount,finishName}) {
   const {icon:I,escapeText:E}=window.CommanderCards;
   const tree=inv.binderTree(),checked=rows.filter(l=>selected.has(l.id));
+  // Keep matches in catalogue order and include checked entries hidden by filters.
+  if(checked.length<selected.size){
+    const matched=new Set(checked.map(l=>l.id));
+    for(const id of selected.keys())if(!matched.has(id))checked.push(inv.lots.get(id));
+  }
   const count=n=>n.toLocaleString("en-US");
   const option=(key,name)=>'<option value="'+key+'">'+E(name)+'</option>';
   dialog("export","Export cards",`
@@ -216,8 +235,9 @@ export function openExport({dialog,modal,inv,rows,selected,viewName,amount,finis
     for(const button of form.querySelectorAll("[data-format]"))button.setAttribute("aria-pressed",String(button.dataset.format===target));
     mode.innerHTML=target==="backup"?option("backup","Catalogue JSON"):
       target==="custom"?option("csv","CSV · Commas")+option("tsv","TSV · Tabs")+option("semi","CSV · Semicolons"):
-      option("collection","Collection CSV")+option("list","Deck list · Text")+
-      (target==="moxfield"?option("compare","Compare with Moxfield CSV"):"");
+      option("list","Deck list · TXT")+
+      '<optgroup label="Collection only">'+option("collection","Collection import · CSV")+
+      (target==="moxfield"?option("compare","Compare with Moxfield CSV"):"")+"</optgroup>";
     mode.disabled=target==="backup";
     $("#exportCustom").hidden=target!=="custom";
     render();
@@ -234,11 +254,14 @@ export function openExport({dialog,modal,inv,rows,selected,viewName,amount,finis
     const counts=[0,0,0],result=[];
     const assignments=(obj,name)=>Object.entries(obj||{}).map(([key,n])=>name(key)+" ×"+n).join(", ");
     for(const l of source){
-      const quantity=partial?amount(l):l.qty;
+      const origin=partial&&scope.value==="selected"&&selected.get(l.id);
+      const quantity=origin?inv.amount(l,origin.scope,origin.id):partial?amount(l):l.qty;
       counts[l.status]+=quantity;
       if(!statuses[l.status].checked)continue;
       const p=inv.byID.get(l.uid);
-      result.push({entry:l.id,uid:l.uid,quantity,copies:l.qty,name:p.card_name,code:p.code,number:String(p.no??""),
+      // An already-running server can still send the older inventory without the layout flag.
+      const frontOnly=p.frontOnly??(p.dual||p.card_name.includes("//")&&/\bmelds?\b/i.test(inv.rules?.[p.oracle]||""));
+      result.push({entry:l.id,uid:l.uid,quantity,copies:l.qty,name:p.card_name,frontOnly,code:p.code,number:String(p.no??""),
         set:p.set,quality:l.quality||"NM",finish:l.finish,finishName:finishName(l),status:inv.statuses[l.status],
         binder:inv.binderPath(l.binder),tags:l.tags,rarity:p.rarity,type:p.type_line,mana:p.cost,
         available:inv.available(l),decks:inv.inDecks(l),deckNames:assignments(l.assign,k=>inv.decks[k]),
@@ -262,6 +285,8 @@ export function openExport({dialog,modal,inv,rows,selected,viewName,amount,finis
   }
   function render(){
     error.textContent="";
+    clearTimeout(copyTimer);
+    copy.innerHTML=I("copy")+" Copy";
     report=null;file=null;
     extras.hidden=true;
     let data=makeRows(),help="",empty="No cards match this selection.";
@@ -282,11 +307,16 @@ export function openExport({dialog,modal,inv,rows,selected,viewName,amount,finis
       file=formatList(data,target,{fields,delimiter:mode.value==="tsv"?"\t":mode.value==="semi"?";":",",header:$("#exportHeader").checked});
       if(!$("#exportHeader").checked)file.header=null;
     }else if(mode.value==="list"){
-      help="Paste this list into the deck importer. Matching printings and finishes are combined. Quality, status and tags stay in Deckadence.";
-      file=formatList(data,target,{mode:"list"});
+      help=target==="moxfield"?
+        "Paste into Moxfield’s Main Deck editor or choose Import from File and select the TXT.":
+        "Open Import in the Archidekt deck editor and paste this list.";
+      help+=" The list includes quantities, printings and finishes.";
+      if(data.some(r=>r.status!=="Owned"))help+=" Proxies and wish list cards count as deck copies.";
+      if(data.some(r=>r.uid.startsWith("custom-")))help+=" Custom printings may be unavailable on this site.";
+      file=formatList(data,target);
     }else{
       if(compare){
-        help="Compare with the same list from Moxfield. Import the additions once. Extra copies are listed separately for review. Nothing is sent or removed.";
+        help="Compare a Moxfield collection or binder export. Download additions for the collection importer. Extra copies are listed separately.";
         if(!remote){
           data=[];
           empty=reading?"Reading CSV…":fileError||"Choose a CSV to see missing cards.";
@@ -301,12 +331,13 @@ export function openExport({dialog,modal,inv,rows,selected,viewName,amount,finis
           }catch(err){data=[];empty=err.message;}
         }
       }else{
-        help=target==="moxfield"?"Import this CSV into a Moxfield collection or binder.":"Import this CSV into your Archidekt collection. Cards match by name, set code and collector number.";
+        help=target==="moxfield"?"Use this CSV in Moxfield’s collection or binder importer.":"Use this CSV in Archidekt’s collection importer.";
+        help+=" For a deck, select Deck list · TXT.";
       }
       if(data.some(r=>r.status==="Wish list"))help+=" Wish list entries import as cards tagged “Wish list”.";
       if(target==="archidekt"&&data.some(r=>r.status==="Proxy"))help+=" Proxies are tagged “Proxy”.";
       if(data.some(r=>r.uid.startsWith("custom-")))help+=" Custom printings may be unavailable on this site.";
-      file=formatList(data,target);
+      file=formatList(data,target,{mode:mode.value});
     }
     $("#exportHelp").textContent=help;
     $("#exportHelp").hidden=!help;
@@ -316,8 +347,8 @@ export function openExport({dialog,modal,inv,rows,selected,viewName,amount,finis
     if(length)showPreview(file);
     else preview.textContent=target==="backup"&&!inv.lots.size?"This backup includes your binder settings.":empty;
     copy.disabled=save.disabled=!length&&(target!=="backup"||inv.lots.size>0);
-    copy.hidden=target==="backup";
-    save.innerHTML=I("download")+" "+(compare?"Download additions":target==="backup"?"Download backup":"Download "+file.ext.toUpperCase());
+    copy.hidden=target==="backup"||mode.value==="collection"||compare;
+    save.innerHTML=I("download")+" "+(compare?"Download additions CSV":target==="backup"?"Download backup":"Download "+file.ext.toUpperCase());
   }
   function filename(suffix){
     const folder=scope.value==="view"?viewName:scope.value==="selected"?"selected":scope.value==="all"?"catalogue":inv.binderPath(+scope.value);
@@ -349,8 +380,11 @@ export function openExport({dialog,modal,inv,rows,selected,viewName,amount,finis
   });
   extras.onclick=()=>{if(report)download(report,filename("extra-copies"));};
   copy.onclick=async()=>{
+    if(copy.disabled||copy.hidden)return;
+    const current=file;
     try{
-      await copyText(file.text());
+      await copyText(current.text());
+      if(file!==current)return;
       copy.textContent="Copied";
       clearTimeout(copyTimer);
       copyTimer=setTimeout(()=>{copy.innerHTML=I("copy")+" Copy";},1500);

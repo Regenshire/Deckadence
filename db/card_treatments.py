@@ -57,6 +57,13 @@ SCENE_RUNS = {
 }
 
 
+def has_named_back(layout, dual=False):
+    """Meld parts share a back even though neither part has a separate flip image."""
+    return bool(dual) or layout in {
+        "meld", "transform", "modal_dfc", "double_faced_token", "reversible_card", "art_series",
+    }
+
+
 def scene_printings(db):
     """Resolve exact IDs from local scene-only sheets and Scene Box contents."""
     tables = {name for name, in db.execute(

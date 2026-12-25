@@ -256,7 +256,12 @@ class VisionReader:
                         return dict(original, status="review", reason="conflicting_visual_evidence")
             return original
         ranked, art = self.rank(photo)
-        name = source = None
+        # An isolated digit on the table does not identify a card.
+        no_identity = all(
+            set(item["matches"]) <= {"number", "padded_number"}
+            and "similar_name" not in item["uncertain"] for item in original["candidates"]
+        )
+        name = source = verified_printing = None
         turn, top = 0, .075
         if ranked:
             (score, spelling, shape, support, turn, top, title_agrees), guess = ranked[0]
@@ -267,17 +272,42 @@ class VisionReader:
                     and (title_agrees or shape >= .44 or spelling >= .83 or support >= .70)):
                 name = guess
                 source = "title_art" if support >= .70 else "title"
+            elif (self.database and self.model and no_identity and guess in art
+                  and spelling >= .60 and support >= .60 and bool(turn) == art[guess][2]):
+                # A tiny or reflective title can give only a partial transcription.
+                # If the artwork also suggested that title in the same orientation,
+                # require a verified whole face and printing before using it.
+                from .fast import printing_from_title
+                upright = photo[::-1, ::-1] if turn else photo
+                verified_printing = printing_from_title(self, upright, guess, top)
+                if verified_printing:
+                    name, source = guess, "title_art"
         if not name and art:
             first, *others = art
             strength, _, upside_down = art[first]
             runner = art[others[0]][0] if others else 0
             if strength >= .86 and strength-runner >= .09:
                 name, source, turn = first, "art", 180 if upside_down else 0
+        if (not name and self.database and self.model and original.get("reason") == "uncertain_text"
+                and not original.get("footer", {}).get("set_code")
+                and not original.get("footer", {}).get("collector_number")
+                and original.get("ocr", {}).get("title", {}).get("score", 0) >= .75):
+            # A fuzzy title alone can put an art card before the playable
+            # printing. Check the actual face when there is just one plausible
+            # front title and no conflicting set or collector evidence.
+            from .fast import printing_from_title
+            names = {item["name"] for item in original["candidates"]
+                     if not item["conflicts"] and "similar_name" in item["uncertain"]}
+            if len({n.split(" // ")[0] for n in names}) == 1:
+                turn = original.get("rotation", 0)
+                upright = photo[::-1, ::-1] if turn else photo
+                for n in sorted(names, key=len):
+                    verified_printing = printing_from_title(self, upright, n, top)
+                    if verified_printing:
+                        name, source = n, "title"
+                        break
         if not name:
-            # A stray digit on the playmat is not useful evidence for a name.
-            if original["candidates"] and all(
-                    set(item["matches"]) <= {"number", "padded_number"}
-                    and "similar_name" not in item["uncertain"] for item in original["candidates"]):
+            if original["candidates"] and no_identity:
                 return dict(original, status="unresolved", candidates=[], candidate_count=0)
             return original
 
@@ -312,9 +342,28 @@ class VisionReader:
                 from .fast import printing_from_title
                 # Keep the recognized title and every alternative. Only promote
                 # an edition when the face and printed details agree.
-                printing = printing_from_title(self, photo, name, top)
+                printing = verified_printing or printing_from_title(self, photo, name, top)
                 if printing:
                     same.sort(key=lambda item: item["card_uuid"] != printing)
+                elif source == "title" and "footer" not in layout:
+                    # A name-only search otherwise returns an arbitrary edition
+                    # when all centered views miss the off-center artwork.
+                    # Keep a name-only read separate from a printing match.
+                    # Automatic cameras can try another frame without adding
+                    # the alphabetical first set to the batch.
+                    if (max(support.values(), default=0.) < .68
+                            and not any(set(item).intersection({"artist", "release_year"})
+                                        for item in clues.values())):
+                        source = "title_only"
+                    aligned = self.model.compare_at_title(photo, same, top)
+                    ranked_art = sorted(aligned, key=aligned.get, reverse=True)
+                    if ranked_art:
+                        first = ranked_art[0]
+                        runner = aligned[ranked_art[1]] if len(ranked_art) > 1 else 0.
+                        if (aligned[first] >= .78 and aligned[first] - runner >= .09
+                                and aligned[first] > support.get(same[0]["card_uuid"], 0)):
+                            same.sort(key=lambda item: item["card_uuid"] != first)
+                            source = "title_art"
         preferred = same[:1] if layout.get("mark") else []
         ordered = [*preferred, *from_prior, *same, *found["candidates"], *prior]
         unique = {}

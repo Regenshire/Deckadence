@@ -1,4 +1,5 @@
 """Differentiate ordinary and extended art for same-illustration review candidates."""
+import cv2 as cv
 import numpy as np
 from PIL import Image
 
@@ -14,7 +15,7 @@ def classify(photo, weights):
     if weights is None or min(photo.shape[:2]) < 144:
         return None
     height,width = photo.shape[:2]
-    image=Image.fromarray(photo[:,:,::-1])
+    image = Image.fromarray(cv.cvtColor(photo, cv.COLOR_BGR2RGB))
     inset=(round(width*.012),round(height*.012),round(width*.988),round(height*.988))
     values=scores([image,image.crop(inset)],weights,WINDOWS)
     index=int(values[0].argmax())

@@ -1,0 +1,50 @@
+<dialog id="up" aria-labelledby="up-title">
+  <header class="up-banner">
+    <div class="up-title-block" tabindex="-1">
+      <h2 id="up-title"><i class="fa-solid fa-wand-magic-sparkles"></i> Deck Upgrade Suggestions</h2>
+      <div class="up-sub"><b id="up-name"></b><span class="sep">·</span><span id="up-commander"></span><span id="up-colors"></span></div>
+    </div>
+    <button class="plain tiny" type="button" aria-label="Maximize" id="up-wide"><i class="fa-solid fa-expand"></i></button>
+    <button class="plain tiny" type="button" aria-label="Close suggestions" id="up-close"><i class="fa-solid fa-xmark"></i></button>
+  </header>
+  <form class="up-controls" id="up-form">
+    <label>Target bracket
+      <span class="up-select"><span id="up-grade" aria-hidden="true"></span><span id="up-grade-title" aria-hidden="true"></span><select id="up-target" aria-label="Target bracket"></select><i class="fa-solid fa-chevron-down"></i></span>
+    </label>
+    <label for="up-count">Cards to suggest
+      <span class="up-step"><button type="button" data-diff="-1" aria-label="Fewer cards"><i class="fa-solid fa-minus"></i></button><input name="count" type="number" value="9" min="1" max="99" required id="up-count"><button type="button" data-diff="1" aria-label="More cards"><i class="fa-solid fa-plus"></i></button></span>
+    </label>
+    <label>Upgrade type
+      <span class="up-select"><span id="up-symbol"></span><select id="up-mode" aria-label="Upgrade type"></select><i class="fa-solid fa-chevron-down"></i></span>
+    </label>
+    <div class="up-gc" role="group" aria-labelledby="up-gclabel"><span id="up-gclabel">Add Game Changers</span>
+      <div class="up-choice"><button type="button" id="up-no" aria-pressed="true">No</button><button type="button" id="up-yes" aria-pressed="false">Yes</button></div>
+    </div>
+    <button class="primary" id="up-more"><i class="fa-solid fa-rotate"></i> New suggestions</button>
+    <div class="up-options">
+      <label title="Use free owned cards and proxies from binders included in Upgrades"><input type="checkbox" role="switch" checked id="up-only"><span></span>Only available cards from Upgrades</label>
+      <label><input type="checkbox" role="switch" id="up-cuts"><span></span>Suggest cards to remove</label>
+    </div>
+  </form>
+  <div id="up-main">
+    <section class="up-list">
+      <div class="up-list-title"><h3><span id="up-list-label">Suggested cards</span> <span id="up-amount"></span></h3><span id="up-selected"></span></div>
+      <div class="up-colhead"><input type="checkbox" id="up-all" aria-label="Select all suggestions"><span id="up-cols"></span></div>
+      <div id="up-truncated" hidden></div>
+      <div id="up-rows" aria-live="polite"></div>
+    </section>
+    <section class="up-detail" aria-label="Suggestion details">
+      <div class="up-detailhead"><h3 id="up-detail-title">Card details</h3><div><button class="tiny plain" id="up-prev" aria-label="Previous suggestion"><i class="fa-solid fa-chevron-left"></i></button><span id="up-index"></span><button class="tiny plain" id="up-next" aria-label="Next suggestion"><i class="fa-solid fa-chevron-right"></i></button></div></div>
+      <div id="up-inspect"></div>
+    </section>
+  </div>
+  <footer class="up-bottom">
+    <button class="plain" type="button" id="up-limits" aria-haspopup="dialog"></button>
+    <div id="up-metric"></div><span class="up-space"></span>
+    <button type="button" id="up-copy"><i class="fa-solid fa-copy"></i> Copy list</button>
+    <button type="button" id="up-print" title="Creates a real, editable Deckadence print run with only the selected additions"><i class="fa-solid fa-print"></i> Print Selected</button>
+    <button class="primary" id="up-apply" type="button"></button>
+  </footer>
+  <div id="up-toast" role="status"></div><div id="up-print-result" role="status" hidden></div>
+</dialog>
+<dialog id="up-box" aria-label="Details"></dialog>

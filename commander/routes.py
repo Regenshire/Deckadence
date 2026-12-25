@@ -4,7 +4,7 @@ import sqlite3
 from contextlib import closing
 from threading import Lock
 
-from flask import Blueprint, g, has_request_context, jsonify, redirect, render_template, request, send_file
+from flask import Blueprint, g, has_request_context, jsonify, redirect, render_template, request, send_file, url_for
 from werkzeug.datastructures import MultiDict
 
 from db.database import get_config
@@ -12,11 +12,13 @@ from external_decks.core import ExternalDeckError, ExternalDeckRateLimitedError
 from ui.lifecycle import local_request
 from . import analysis, credentials, decklist, edh, imports, library, lists, local_scoring, printing, profile, portraits, scrycheck
 from .browser import BrowserUnavailable
+from .upgrades import Suggestions
 from . import OPTIONAL_SCORERS, PROVIDERS, scorer_enabled, score_timing, score_trial
 
 
 def register_commander_routes(app, config, print_defaults, set_overrides, compose, respond,
-                              begin_progress=None, update_progress=None):
+                              begin_progress=None, update_progress=None, builder_payload=None):
+    suggestions = Suggestions()
     bp = Blueprint("commander", __name__, url_prefix="/deck-builder/commander")
     def allowed(provider):
         if provider not in OPTIONAL_SCORERS:
@@ -55,7 +57,7 @@ def register_commander_routes(app, config, print_defaults, set_overrides, compos
                 raise ValueError(f"Enable {PROVIDERS[g.provider]} in Config → Advanced → Card Scoring first.")
             if g.provider == "scrycheck" and not scrycheck.configured():
                 raise ValueError(scrycheck.MISSING_KEY)
-        if request.endpoint not in ("commander.deck_analysis", "commander.score_test"):
+        if request.endpoint not in ("commander.deck_analysis", "commander.deck_upgrades", "commander.score_test"):
             library.ensure_schema()
 
     @bp.errorhandler(ValueError)
@@ -91,6 +93,16 @@ def register_commander_routes(app, config, print_defaults, set_overrides, compos
     @bp.get("/art/<uuid:sid>")
     def art(sid):
         return send_file(portraits.portrait(str(sid)), mimetype="image/jpeg", max_age=86400)
+
+    @bp.post("/<int:deck_id>/upgrades")
+    def deck_upgrades(deck_id):
+        data = request.json
+        result = suggestions.run(deck_id, data)
+        if "packageId" in result:
+            result["url"] = url_for("print_package_detail", package_id=result["packageId"])
+        if data.get("action") in ("apply", "undo") and data.get("builder") and builder_payload:
+            result["builder"] = builder_payload(deck_id)
+        return jsonify(result), 200, {"Cache-Control": "no-store"}
 
     @bp.post("/<int:deck_id>/analysis")
     def deck_analysis(deck_id):

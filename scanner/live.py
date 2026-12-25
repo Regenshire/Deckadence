@@ -233,15 +233,23 @@ def _card_in_guide(frame, outline=None):
     return full_detail(frame, points)
 
 
+def _guide_preview(frame):
+    scale = min(1., 650 / max(frame.shape[:2]))
+    if scale == 1.:
+        return frame, scale
+    return cv.resize(frame, None, fx=scale, fy=scale, interpolation=cv.INTER_AREA), scale
+
+
 def _guide_points(frame):
     """Find a smaller card within an uncalibrated manual guide, without requiring four corners."""
-    h, w = frame.shape[:2]
-    scale = min(1., 650/max(h, w))
-    sample = cv.resize(frame, None, fx=scale, fy=scale, interpolation=cv.INTER_AREA)
+    sample, scale = _guide_preview(frame)
     rows, cols = sample.shape[:2]
     rim = np.concatenate((sample[0],sample[-1],sample[:,0],sample[:,-1]))
     color = np.uint8(np.median(rim,axis=0))
-    delta = np.max(cv.absdiff(sample, np.broadcast_to(color, sample.shape)),axis=2)
+    # OpenCV applies a per-channel scalar without materializing a full
+    # background image or reducing a large interleaved NumPy array.
+    b, g, r = cv.split(cv.absdiff(sample, tuple(map(int, color)) + (0,)))
+    delta = cv.max(cv.max(b, g), r)
     for threshold in (8, 23, 46):
         mask = np.uint8(delta > threshold)*255
         mask = cv.morphologyEx(mask,cv.MORPH_OPEN,np.ones((5,5),np.uint8))
@@ -319,11 +327,15 @@ def review_regions(outline, result):
 
 def identify(database, crop, *, include_appearance=False):
     outline = np.float32([[0,0],[1,0],[1,1],[0,1]])
-    framed = _guide_points(crop) if min(crop.shape[:2]) >= 160 else None
+    # Reuse the guide thumbnail for the texture check on high-resolution
+    # captures. Printing verification and the physical footer use the original.
+    preview, scale = _guide_preview(crop)
+    framed = _guide_points(preview) if min(crop.shape[:2]) >= 160 else None
     if framed is not None:
+        framed = framed / scale
         outline[:] = framed / np.float32(crop.shape[:2][::-1])
     from .fast import recognize, texture_count
-    detail = texture_count(crop)
+    detail = texture_count(preview)
     if detail < 40:
         return dict(status="unresolved", reason="no_card_detail", candidates=[],
                     candidate_count=0, evidence="empty", regions={})
@@ -348,7 +360,15 @@ def identify(database, crop, *, include_appearance=False):
             upright = native[::-1,::-1] if result.get("rotation")==180 else native
         if include_appearance and vision.model:
             result["appearance"] = vision.model.appearance(upright)
+    # On a tiny, tightly framed photo a second perspective warp can
+    # blur a two-pixel star. Check the original capture in reading order
+    # when it shows the same card and the first check was inconclusive.
     camera_finish(result, upright)
+    if (quick and not result.get("finish") and upright.shape[1] < 185
+            and upright.shape[1] < crop.shape[1] <= upright.shape[1] * 1.35
+            and .65 < crop.shape[1] / crop.shape[0] < .79):
+        source = crop[::-1, ::-1] if result.get("rotation") == 180 else crop
+        camera_finish(result, source)
     result["regions"] = review_regions(outline, result)
     return result
 

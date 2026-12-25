@@ -19,8 +19,8 @@ const library=[
  ["owned","circle-check","Owned"],["proxy","clone","Proxy"],["wish","star","Wish list"]
 ];
 const sorts=[["recent","Recently added"],["name","Name A–Z"],["name-desc","Name Z–A"],["setNumber","Set Code / #"],["qty","Most copies"],["mana","Mana value"],["rarity","Rarity"],["type","Type"]];
-const state={scope:"all",id:"",q:"",filters:{tags:[]},sort:"recent",view:"list",page:0,size:50,
-  focus:null,selected:new Set(),showTags:false};
+const state={scope:"all",id:"",q:"",filters:{tags:[]},sort:"recent",group:"none",view:"list",page:0,size:50,
+  focus:null,selected:new Map(),showTags:false};
 let rows=[],summary=inv.summary(),lastCheck=null,toastTimer,queryTimer,hoverTimer;
 const option=(value,label,current)=>`<option value="${E(value)}" ${String(value)===String(current)?"selected":""}>${E(label)}</option>`;
 const qualities={NM:"Near Mint",LP:"Light Play",MP:"Medium Play",HP:"Heavy Play",DMG:"Damaged"};
@@ -36,7 +36,8 @@ const binderOptions=i=>option(-1,"Unsorted",i)+J(inv.binderTree().ordered,node=>
 const collapsed=new Set();
 function newFolderDefaults(parent){
   const {status,finish,tags}=inv.defaultsFor(parent);
-  return {defaultStatus:status,defaultFinish:finish,defaultTags:tags,includeInUpgrades:includesUpgrades(parent)};
+  return {defaultStatus:status,defaultFinish:finish,defaultTags:tags,includeInUpgrades:includesUpgrades(parent),
+    showSubfolders:!!inv.binders[parent]?.showSubfolders};
 }
 function parentOptions(current,editing){
   const choices=inv.binderTree().ordered.filter(n=>n.id!==editing&&!n.ancestors.includes(editing));
@@ -315,6 +316,30 @@ function priceRows(){
   };
   return [...out].sort((a,b)=>value(a)-value(b)||b.order-a.order);
 }
+const groupHeadings=new Map();
+function orderedRows(){
+  const sorted=priceRows();
+  groupHeadings.clear();
+  if(state.group==="none")return sorted;
+  let start=0;
+  return inv.groupRows(sorted,state.group).flatMap(({label,detail,entries})=>{
+    const heading={label,detail,count:entries.length};
+    const end=start+entries.length;
+    // Repeat the heading when a group continues on the following page.
+    groupHeadings.set(start,heading);
+    for(let i=start+state.size-start%state.size;i<end;i+=state.size)groupHeadings.set(i,heading);
+    start=end;
+    return entries;
+  });
+}
+function groupHeading(index){
+  const group=groupHeadings.get(state.page*state.size+index);
+  if(!group)return "";
+  const {label,detail,count}=group;
+  return `<h3 class="catalogue-group"><span>${E(label)}</span>
+    <small title="${num(count)} ${count===1?"entry":"entries"} in this group">${num(count)}</small>
+    ${detail&&detail!==label?`<span class="group-detail">${E(detail)}</span>`:""}</h3>`;
+}
 function priceCells(l){
   const q=priceFor(l);
   if(!q)return "";
@@ -387,7 +412,7 @@ prices.subscribe(()=>{
     priceTimer=0;
     if(prices.isScanning)return;
     if(state.filters.minimum||priceSort()){
-      const next=priceRows();
+      const next=orderedRows();
       if(next.length!==rows.length||next.some((l,i)=>l.id!==rows[i].id)){
         rows=next;
         state.page=Math.min(state.page,Math.max(0,Math.ceil(rows.length/state.size)-1));
@@ -586,7 +611,10 @@ root.addEventListener("pointerdown",ev=>{
 
 function updateSidebar(){
   const {counts,tags}=summary;
-  const locations=state.filters.subfolders?summary.locations:summary.directLocations;
+  const locationCount=id=>{
+    const include=state.scope==="binder"&&+state.id===id?state.filters.subfolders:inv.binders[id]?.showSubfolders;
+    return (include?summary.locations:summary.directLocations).get(id)||0;
+  };
   const tagList=[...tags.keys()].sort((a,b)=>tags.get(b)-tags.get(a)||a.localeCompare(b));
   const item=(k,i,name,value,id="",color="")=>`<button class="sideitem ${k}" type="button" data-do="scope" data-scope="${k}" data-id="${id}"
     aria-pressed="${state.scope===k && state.id===String(id)}" title="${E(k==="all"?"All quantities, including wanted copies":k==="owned"?"Real cards, including assigned copies":k==="upgrades"?"Unassigned owned cards and proxies in included binders":k==="binder"&&!includesUpgrades(id)?name+" · Excluded from upgrades":name)}"><span class="si" style="color:${color}">${k==="binder"&&id>=0?binderIcon(inv.binders[id].icon,i,inv.binders[id].iconColor):I(i)}</span><span>${E(name)}</span>${k==="binder"&&id>=0&&siblingsOf(id).length>1?
@@ -603,19 +631,35 @@ function updateSidebar(){
       const {id,ancestors,children,included}=node,closed=collapsed.has(id),name=inv.binders[id].name;
       const toggle=children.length?`<button type="button" class="plain tree-toggle" data-do="toggleFolder" data-id="${id}" aria-expanded="${!closed}" aria-label="${closed?"Expand":"Collapse"} ${E(name)}">${I(closed?"chevron-right":"chevron-down")}</button>`:"";
       return `<div class="binder-row" data-binder="${id}" data-parent="${node.parent}" style="--depth:${Math.min(ancestors.length,6)}" title="${E(node.path)}">
-        ${item("binder",included?(ancestors.length?"folder":"book"):"circle-minus",name,locations.get(id)||0,id,inv.binders[id].iconColor||palette[id%palette.length])}${toggle}</div>`;
+        ${item("binder",included?(ancestors.length?"folder":"book"):"circle-minus",name,locationCount(id),id,inv.binders[id].iconColor||palette[id%palette.length])}${toggle}</div>`;
     })+
-    item("binder","inbox","Unsorted",locations.get(-1)||0,-1)+
+    item("binder","inbox","Unsorted",locationCount(-1),-1)+
     valueFilters()+title("Tags",tiny("tags","Manage tags","pen"))+
     `<div class="tagset">${J(tagList.slice(0,state.showTags?undefined:6),pill)}</div>`+
     (tagList.length>6?btn("expand",state.showTags?"Show fewer":"View all "+tagList.length+" tags",state.showTags?"chevron-up":"chevron-down","","plain text moretags"):"");
 }
+// Selection belongs to catalogue entries, independent of the current result page.
+// Remember the scope so a deck or set export still uses its assigned quantity.
+function checkLots(entries,checked){
+  const source={scope:state.scope,id:state.id};
+  for(const l of entries){
+    if(!checked)state.selected.delete(l.id);
+    else if(!state.selected.has(l.id))state.selected.set(l.id,source);
+  }
+}
+const selectedLots=()=>Array.from(state.selected.keys(),id=>lots.get(id));
 function drawContext(){
-  const n=state.selected.size,total=rows.reduce((n,l)=>n+amount(l),0);
-  const wanted=rows.reduce((n,l)=>l.status===2?n+l.qty:n,0);
+  const n=state.selected.size;
+  let total=0,wanted=0,matched=0;
+  for(const l of rows){
+    total+=amount(l);
+    if(l.status===2)wanted+=l.qty;
+    if(n&&state.selected.has(l.id))matched++;
+  }
   const countLabel=wanted?(wanted===total?num(total)+" wanted":num(total-wanted)+" on hand · "+num(wanted)+" wanted"):
     num(total)+(total===1?" copy":" copies");
-  const more=rows.length>n;
+  const hidden=n-matched;
+  const selected=selectedLots();
   const filterEntries=activeFilters();
   const filterCount=filterEntries.length;
   const chip=(k,label,val="")=>`<button class="chip" data-do="clear" data-key="${k}" data-id="${E(val)}">${E(label)} ${I("xmark")}</button>`;
@@ -627,15 +671,21 @@ function drawContext(){
     `<span class="ancestors">${E(binderName(binder.parent))} / </span><span>${E(binder.name)}</span>`:E(name);
   $("#context").innerHTML=n?`<div class="bulk">
     ${tiny("uncheck","Clear selection","xmark")}<b>${num(n)} selected</b>
-    ${more?btn("all","Select all "+num(rows.length),"","","plain text"):""}
+    ${hidden?`<small>${num(hidden)} filtered out</small>`:""}
+    ${matched<rows.length?btn("all","Select all "+num(rows.length),"","","plain text"):""}
     <span class="spacer"></span>${btn("printSelected","Print","print","","primary")}${btn("bulk","Tag","tag","tags")}${btn("bulk","Move","book","move")}${btn("bulk","Edit","pen","status")}
-    ${[...state.selected].some(id=>free(lots.get(id)))?btn("bulkSet","Assign to set","layer-group")+btn("bulkHold","Mark unavailable","circle-minus"):""}
-    ${[...state.selected].some(id=>lots.get(id).unavailable)?btn("bulkRestore","Make available","circle-check"):""}</div>`:
+    ${selected.some(free)?btn("bulkSet","Assign to set","layer-group")+btn("bulkHold","Mark unavailable","circle-minus"):""}
+    ${selected.some(l=>l.unavailable)?btn("bulkRestore","Make available","circle-check"):""}</div>`:
     `<div class="counter"><b title="${E(name)}">${heading}</b>${binder?`<div class="binder-tools">${tiny("newFolder","New folder","folder-plus",state.id)}${tiny("binder","Binder settings","gear",state.id)}${tiny("binderHistory","Binder price history","chart-line",state.id)}</div>`:
      state.scope==="set"?tiny("setHistory","Set price history","chart-line",state.id):
      ["all","owned"].includes(state.scope)?tiny("allHistory","Collection price history","chart-line"):""}
      <span>${num(rows.length)} ${rows.length===1?"entry":"entries"} · ${countLabel}</span></div>
-     <label class="sort">${I("arrow-down-wide-short")}<select data-select="sort" aria-label="Sort results">${J(sorts,([id,label])=>option(id,label,state.sort))}</select></label>`;
+     <div class="result-order">
+       <label class="sort group-by" title="Group By">${I("layer-group")}<span>Group By</span>
+         <select data-select="group" aria-label="Group By">${J(inv.groupOptions,([id,label])=>option(id,label,state.group))}</select>
+       </label>
+       <label class="sort">${I("arrow-down-wide-short")}<select data-select="sort" aria-label="Sort results">${J(sorts,([id,label])=>option(id,label,state.sort))}</select></label>
+     </div>`;
   $("#updates").textContent=n?n+" entries selected":num(rows.length)+" entries in "+selectedName();
 }
 function emptyView(){
@@ -740,10 +790,12 @@ const tagLayout=new ResizeObserver(([entry])=>{
 function drawResults(){
   hideHover();
   const grid=state.view==="grid", page=pageItems(),n=state.selected.size;
-  const box=`<input type="checkbox" data-page aria-label="Select page" ${page.length&&page.every(l=>state.selected.has(l.id))?"checked":""}>`;
+  const selectLabel="Select all matching entries across all pages";
+  const box=`<input type="checkbox" data-select-all aria-label="${selectLabel}" title="${selectLabel}">`;
   const sortable=(k,label)=>`<button class="plain" data-do="sort" data-id="${k}">${label}${state.sort===k?I("arrow-down"):(k==="price"&&state.sort==="priceAsc"||k==="name"&&state.sort==="name-desc")?I("arrow-up"):""}</button>`;
-  const header=grid?`<div class="gridcheck"><label>${box} Select page</label><label>Zoom <select id="gridZoom" data-select="gridZoom">${$("#cardSizes").innerHTML}</select></label></div>`:
-    `<div class="tr thead">${box}${sortable("name","Card / Set")}<span>Status</span><span class="tagcol">Tags</span>${sortable("qty",state.scope==="upgrades"?"Free":"Qty")}${pricing?`<div class="price-labels">${sortable("price","Each")}${sortable("total","Total")}</div>`:""}</div>`;
+  const selectionCount=n?`<span class="selection-count">${num(n)}<span> selected</span></span>`:"";
+  const header=grid?`<div class="gridcheck"><label>${box} Select all</label><label>Zoom <select id="gridZoom" data-select="gridZoom">${$("#cardSizes").innerHTML}</select></label></div>`:
+    `<div class="tr thead">${box}<div class="card-heading">${sortable("name","Card / Set")}${selectionCount}</div><span>Status</span><span class="tagcol">Tags</span>${sortable("qty",state.scope==="upgrades"?"Free":"Qty")}${pricing?`<div class="price-labels">${sortable("price","Each")}${sortable("total","Total")}</div>`:""}</div>`;
   const list=J(page,(l,index)=>{
     const p=card(l),name=E(p.card_name),active=l.id===state.focus;
     const select=`<input type="checkbox" data-lot="${l.id}" aria-label="Select ${name}" ${state.selected.has(l.id)?"checked":""}>`;
@@ -751,9 +803,12 @@ function drawResults(){
     const qty=quantityControl(l,true);
     const folder=state.scope==="binder"&&l.binder!==+state.id?
       `<span class="folder-hint" title="${E(binderName(l.binder))}">${I("folder")} ${E(inv.binders[l.binder]?.name)}</span>`:"";
-    const identity=`<span class="idtext"><strong>${name}</strong><span class="subline">${edition(p)}${foil}${l.quality==="NM"?"":`<span title="${qualities[l.quality]}">${l.quality}</span>`}${folder}</span></span>`;
+    const rarity=filterOptions.rarity[p.rarity];
+    const letter=rarity?`<abbr class="rarity-letter ${E(p.rarity)}" title="${E(rarity)}">${rarity[0]}</abbr>`:"";
+    const identity=`<span class="idtext"><strong>${name}</strong><span class="subline">${edition(p)}${foil}${letter}${l.quality==="NM"?"":`<span title="${qualities[l.quality]}">${l.quality}</span>`}${folder}</span></span>`;
     const attrs=`data-key="${l.id}" data-card-uuid="${E(p.uid)}" data-card-name="${name}" class="${grid?"tile":"tr item"} ${l.finish?"has-foil":""} ${active?"active":""} ${state.selected.has(l.id)?"marked":""}"`;
-    if(grid)return `<div ${attrs}>
+    const section=groupHeading(index);
+    if(grid)return section+`<div ${attrs}>
       <div class="grid-art chaos-pack-view-card">
         <button class="plain tilebtn" type="button" data-do="select" data-id="${l.id}" title="${name}">${faceImage(l,true)}</button>
         ${flipControl(l)}
@@ -762,7 +817,7 @@ function drawResults(){
         <div class="tiletitle">${select}<button type="button" class="plain" data-do="select" data-id="${l.id}" title="${name}">${identity}</button>${cardHistoryIcon(l)}</div>
         ${pricing?priceCells(l):""}<div class="tilefoot">${badge(l)}${qty}</div>
       </div></div>`;
-    return `<div ${attrs}>${l.finish?glitter:""}${select}
+    return section+`<div ${attrs}>${l.finish?glitter:""}${select}
       <div class="history-pick"><button type="button" class="plain pick" data-do="select" data-id="${l.id}" title="${name}">
         ${mini(p,index>12,l)}${identity}
       </button>${cardHistoryIcon(l)}</div><div>${badge(l)}</div>
@@ -775,7 +830,11 @@ function drawResults(){
   if(grid && page.length)sizeGrid();
   if(pricing)for(const l of page)if(l.status!==1)prices.request(l.uid,priceFinishes[l.finish],"visible",l.quality);
   $("#pager").hidden=!page.length;
-  if(n && page.some(l=>state.selected.has(l.id)) && !$("[data-page]").checked)$("[data-page]").indeterminate=true;
+  if(n&&page.length){
+    const selectAll=$("[data-select-all]");
+    selectAll.checked=n>=rows.length&&rows.every(l=>state.selected.has(l.id));
+    selectAll.indeterminate=!selectAll.checked&&rows.some(l=>state.selected.has(l.id));
+  }
   const a=state.page*state.size,max=Math.max(1,Math.ceil(rows.length/state.size));
   $("#pager").innerHTML=`<span>${num(rows.length?a+1:0)}–${num(a+page.length)} of ${num(rows.length)}</span>
      <select data-select="size" aria-label="Entries per page">${J([25,50,100],n=>option(n,n+" / page",state.size))}</select>
@@ -787,16 +846,13 @@ function drawResults(){
 function refresh({start=false,changed=false,keep=false,quantitiesOnly=false}={}){
   if(changed)summary=inv.summary();
   if(!filterPanel.hidden&&!editingFilter)renderFilterFields();
-  if(start){state.page=0;state.selected.clear();lastCheck=null;$("#scroll").scrollTop=0;}
+  if(start){state.page=0;lastCheck=null;$("#scroll").scrollTop=0;}
   // Keep the row controls mounted during repeated clicks unless counts can
   // change membership or sort order. Avoid sorting the entire catalogue per tap.
   const stable=quantitiesOnly&&state.sort!=="total"&&state.sort!=="qty"&&!state.filters.duplicates&&state.scope!=="upgrades";
   candidates=stable?candidates.map(l=>lots.get(l.id)):inv.results(priceSort()?{...state,sort:"recent"}:state);
-  rows=priceRows();
-  if(quantitiesOnly&&!stable&&state.selected.size){
-    const visible=new Set(rows.map(l=>l.id));
-    for(const id of state.selected)if(!visible.has(id))state.selected.delete(id);
-  }
+  rows=orderedRows();
+  if(changed)for(const id of state.selected.keys())if(!lots.has(id))state.selected.delete(id);
   state.page=Math.max(0,Math.min(state.page,Math.ceil(rows.length/state.size)-1));
   if(!keep||!pageItems().some(l=>l.id===state.focus))state.focus=pageItems()[0]?.id;
   $("#sidebar").innerHTML=updateSidebar();
@@ -810,10 +866,10 @@ function refresh({start=false,changed=false,keep=false,quantitiesOnly=false}={})
 function detail(l){
   if(!l)return lots.size?`<div class="nothing">${I("layer-group")}Select a card to inspect it.</div>`:
     `<div class="first-use"><h2>Using your catalogue</h2>
-      <section>${I("book")}<div><b>Organize copies</b><p>Open a binder and choose New folder to organize cards inside it. Parent binders include the cards in their folders.</p></div></section>
+      <section>${I("book")}<div><b>Organize copies</b><p>Open a binder and choose New folder to organize cards inside it. Use Binder settings to include cards from subfolders by default.</p></div></section>
       <section>${I("layer-group")}<div><b>Reserve copies</b><p>Mark cards unavailable or assign them to a deck or set. Saved lists stay unchanged.</p></div></section>
       <section>${I("image")}<div><b>Card artwork</b><p>Owned and Wish list cards show the original printing. For a proxy, use Alternate Image Settings to choose different artwork.</p></div></section>
-      <section>${I("print")}<div><b>Print a selection</b><p>Check cards across pages and choose Print. For multiple copies, turn on Use catalogue quantities in Settings.</p></div></section>
+      <section>${I("print")}<div><b>Print a selection</b><p>Check cards across pages and filters, then choose Print. For multiple copies, turn on Use catalogue quantities in Settings.</p></div></section>
     </div>`;
   const p=card(l),a=used(l);
   const entryAttrs=`data-entry="${l.id}" data-card-uuid="${E(p.uid)}" data-card-name="${E(p.card_name)}"`;
@@ -877,12 +933,15 @@ function dialog(mode,title,body,save){
   if(!modal.open)modal.showModal();
   modal.scrollTop=0;
 }
+const groupKey="deckadence.catalogue.group";
 const sortKey="deckadence.catalogue.sort",locationKey="deckadence.catalogue.location";
 function restoreBrowsing(){
   // Resolve saved folders only after the inventory and available sorts are known.
   try{
     const sort=localStorage.getItem(sortKey);
     if(sorts.some(([key])=>key===sort))state.sort=sort;
+    const group=localStorage.getItem(groupKey);
+    if(inv.groupOptions.some(([key])=>key===group))state.group=group;
     const {scope,id}=JSON.parse(localStorage.getItem(locationKey))||{};
     if(library.some(([key])=>key===scope)){
       state.scope=scope;
@@ -907,7 +966,7 @@ function navigate(scope,id=""){
   if(modal.open)modal.close();
   if(scope==="binder")for(const ancestor of inv.binderTree().nodes[id]?.ancestors||[])collapsed.delete(ancestor);
   setLocation(scope,id);
-  Object.assign(state,{q:"",filters:{tags:[]}});
+  Object.assign(state,{q:"",filters:defaultFilters()});
   q.value="";
   refresh({start:true});
 }
@@ -918,13 +977,14 @@ function toggleTag(t){
   state.filters.tags=tags.includes(t)?tags.filter(x=>x!==t):[...tags,t];
   refresh({start:true});
 }
-async function apply(changes,label,binders){
+async function apply(changes,label,binders,{keepSelection=false}={}){
   const refreshArt=state.filters.alternate&&changes.some(([id,next])=>next?.status===1&&lots.get(id)?.status!==1);
   await inv.commit(changes,label,binders);
   if(refreshArt)await loadArtwork();
 
   if(modal.open && modal.dataset.mode!=="inspect")modal.close();
-  state.selected.clear();lastCheck=null;
+  if(!keepSelection)state.selected.clear();
+  lastCheck=null;
   refresh({changed:true,keep:true});
   notify(label);
 }
@@ -946,8 +1006,9 @@ const readTags=x=>slug(x.split(",")).map(t=>[...summary.tags.keys()].find(s=>fol
 // Current Set filter layout. Keep the catalogue search and results accessible throughout.
 const filterPanel=$("#catalogueFilters"),filterFields=$("#catalogueFilterFields");
 const subfolderLabel="Show Cards in Sub Folders";
+const defaultSubfolders=()=>state.scope==="binder"&&!!inv.binders[state.id]?.showSubfolders;
+const defaultFilters=()=>({tags:[],subfolders:defaultSubfolders()});
 const filterOptions={
-  subfolders:{true:subfolderLabel},
   treatment:inv.treatmentOptions,
   rarity:{common:"Common",uncommon:"Uncommon",rare:"Rare",mythic:"Mythic",special:"Special",bonus:"Bonus"},
   color:{W:"White",U:"Blue",B:"Black",R:"Red",G:"Green",colorless:"Colorless",land:"Land",
@@ -960,12 +1021,17 @@ const filterOptions={
 function activeFilters(){
   const f=state.filters,out=[];
   for(const [key,value] of Object.entries(f)){
+    if(key==="subfolders"){
+      if(value!==defaultSubfolders())out.push([key,value,value?subfolderLabel:"Hide Cards in Sub Folders"]);
+      continue;
+    }
     if(!value||key==="operator")continue;
     if(Array.isArray(value)){
       for(const v of value)out.push([key,v,key==="excluded"?"Exclude "+v:filterOptions[key]?.[v]||v]);
     }else{
       let label=filterOptions[key]?.[value]||value;
       if(key==="minimum")label="$"+value+" and up";
+      if(key==="subtype")label="Subtype · "+value;
       if(key==="alternate")label="Alternate image · "+label;
       if(key==="mana")label="Mana "+(filterOptions.operator[f.operator]||"=")+" "+value;
       out.push([key,value,label]);
@@ -992,7 +1058,9 @@ function renderFilterFields(){
   filterFields.innerHTML=multiple("tags","Tags")+multiple("rarity","Rarity")+multiple("color","Color Identity")+
     choose("operator","Mana Value Rule")+
     `<label class="field">Mana Value<input type="number" name="mana" min="0" step="any" placeholder="Any" value="${E(f.mana||"")}"></label>`+
-    pick("type","Spell Type",["Creature","Artifact","Enchantment","Instant","Sorcery","Planeswalker","Battle","Land"])+
+    '<div class="type-filters">'+
+      pick("type","Spell Type",["Creature","Artifact","Enchantment","Instant","Sorcery","Planeswalker","Battle","Land"])+
+      `<label class="field">Subtype<input name="subtype" type="text" value="${E(f.subtype||"")}" placeholder="e.g. Dragon" autocomplete="off"></label></div>`+
     choose("duplicates","Duplicates")+choose("alternate","Alternate Image")+
     `<label class="field">Set Code<input type="text" name="set" list="setOptions" autocomplete="off" value="${E(f.set||"")}" placeholder="e.g. FIN, TDM"></label>
     <datalist id="setOptions">${J(Object.keys(inv.sets).sort(),k=>option(k,inv.sets[k][0]))}</datalist>`+
@@ -1044,7 +1112,7 @@ function filterChanged(el){
   }else if(el.type==="checkbox"){
     f[key]=[...filterFields.querySelectorAll(`input[name="${key}"]:checked`)].map(c=>c.value);
   }else{
-    f[key]=el.value;
+    f[key]=key==="subtype"?el.value.trim():el.value;
     if(key==="mana"&&!f.operator&&el.value)filterFields.querySelector("[name=operator]").value=f.operator="=";
     if(key==="operator"&&!el.value)filterFields.querySelector("[name=mana]").value=f.mana="";
   }
@@ -1066,7 +1134,7 @@ filterFields.addEventListener("change",ev=>{
   if(ev.target.matches("select,input[type=checkbox]"))filterChanged(ev.target);
 });
 filterFields.addEventListener("input",ev=>{
-  if(ev.target.matches("input[name=mana],input[name=set]"))filterChanged(ev.target);
+  if(ev.target.matches("input[name=mana],input[name=set],input[name=subtype]"))filterChanged(ev.target);
 });
 filterFields.addEventListener("scroll",()=>filterFields.querySelector(":popover-open")?.hidePopover());
 $("#scroll").addEventListener("wheel",ev=>{
@@ -1104,6 +1172,10 @@ function add(){
   addFields.hidden=false;
   printing.openAddCards();
 }
+function pendingScans(n){
+  $("#pendingScans").hidden=!n;
+  $("#pendingScans").textContent=n?"("+n+")":"";
+}
 function scan(phone=false){
   hideHover();
   if(!["localhost","127.0.0.1","[::1]"].includes(location.hostname)){
@@ -1112,11 +1184,8 @@ function scan(phone=false){
   }
   window.catalogueScanner.open({phone,
     ...destination(),filterTags:state.filters.tags,
-    count(n){
-      $("#pendingScans").hidden=!n;
-      $("#pendingScans").textContent=n?"("+n+")":"";
-    },
-    save:addEntries
+    count:pendingScans,
+    save:(entries,receipt)=>addEntries(entries,false,receipt)
   });
 }
 async function addPrintings(cards){
@@ -1136,9 +1205,9 @@ function addFromHelper(uid,finish,status){
   const entry={...destination(),id,uid,qty:1,status,finish,quality:"NM",assign:{}};
   return addEntries([[id,entry]],true);
 }
-async function addEntries(entries,keepScope=false){
+async function addEntries(entries,keepScope=false,receipt){
   const count=entries.reduce((n,[,entry])=>n+entry.qty,0);
-  const targets=await inv.commit(entries,`Added ${num(count)} ${count===1?"card":"cards"}`,inv.binders,true);
+  const targets=await inv.commit(entries,`Added ${num(count)} ${count===1?"card":"cards"}`,inv.binders,true,receipt);
   if(keepScope||state.scope==="binder"){
     // Keep the active binder, page, sort and filters in place for the next addition.
     refresh({changed:true,keep:true});
@@ -1204,7 +1273,6 @@ function assignSet(entries,bulk=false){
   };
   search.focus();
 }
-const selectedLots=()=>[...state.selected].map(id=>lots.get(id));
 async function setAvailability(entries,restore,one=false){
   const changes=[];
   let count=0;
@@ -1217,14 +1285,41 @@ async function setAvailability(entries,restore,one=false){
   }
   if(changes.length)await apply(changes,num(count)+(count===1?" copy":" copies")+(restore?" made available":" marked unavailable"));
 }
+async function moveToBinder(single=null){
+  const ids=single?[single.id]:[...state.selected.keys()];
+  if(!ids.length)return;
+  let description;
+  if(ids.length===1){
+    const entry=lots.get(ids[0]);
+    description=card(entry).card_name+" · "+binderName(entry.binder);
+  }else{
+    const pages=new Set();
+    let matched=0;
+    rows.forEach((l,index)=>{
+      if(state.selected.has(l.id)){matched++;pages.add(Math.floor(index/state.size));}
+    });
+    description=num(ids.length)+" entries selected";
+    if(pages.size>1)description+=" across "+num(pages.size)+" pages";
+    if(matched<ids.length)description+=" · "+num(ids.length-matched)+" filtered out";
+  }
+  const {openMove}=await import("./catalogue_move.js?v=1");
+  openMove({dialog,modal,inv,binderIcon,description,count:ids.length,async onMove(binder){
+    const changes=[];
+    for(const id of ids){
+      const entry=lots.get(id);
+      if(entry.binder!==binder)changes.push([id,{...entry,binder}]);
+    }
+    if(!changes.length)throw Error(ids.length===1?"This entry is already here.":"All selected entries are already here.");
+    await apply(changes,"Moved to "+binderName(binder),undefined,{keepSelection:!!single});
+  }});
+}
 function bulk(op){
-  const selected=[...state.selected].map(k=>lots.get(k));
-  let content=`<p>Applies to ${num(selected.length)} selected entries across all pages.</p>`;
+  const n=state.selected.size;
+  let content=`<p>${n===1?"1 selected entry":num(n)+" selected entries across pages and filters"}</p>`;
   if(op==="tags")content+=field("Action","action",choices(["Add tags","Remove tags"],0))+tagsField();
-  if(op==="move")content+=field("Move to binder","binder",binderOptions(0));
   if(op==="status")content+=field("Status","status",option("","Keep current","")+choices(statuses,-1))+
     "<p>Assigned entries keep their status. Wish list cards are excluded from upgrades.</p>";
-  dialog("bulk",{tags:"Edit tags",move:"Move cards",status:"Edit status"}[op],content,"Apply changes");
+  dialog("bulk",{tags:"Edit tags",status:"Edit status"}[op],content,"Apply changes");
   modal.dataset.op=op;
 }
 async function bulkSave(f){
@@ -1232,14 +1327,13 @@ async function bulkSave(f){
   const tags=readTags(f.tags||"");
   if(op==="tags"&&!tags.length)throw Error("Enter a tag first.");
   const changes=[];
-  for(const id of state.selected){
+  for(const id of state.selected.keys()){
     const l=lots.get(id),next={...l};
     if(op==="tags")next.tags=f.action==="0"?slug([...l.tags,...tags]):l.tags.filter(t=>!tags.includes(t));
-    if(op==="move")next.binder=+f.binder;
     if(op==="status"){
       if(f.status!==""&&!used(l))next.status=+f.status;
     }
-    if(l.status!==next.status || l.binder!==next.binder ||
+    if(l.status!==next.status ||
        l.tags.length!==next.tags.length || l.tags.some((tag,i)=>tag!==next.tags[i]))changes.push([id,next]);
   }
   if(!changes.length)throw Error("No eligible entries would change.");
@@ -1290,7 +1384,7 @@ async function submit(f){
     const icon=$(".icon-chooser").dataset.icon;
     const input=$("#iconColor"),old=list[+i];
     list[+i]={name,parent,...(icon?{icon}:{}),includeInUpgrades:!!f.includeInUpgrades,
-      priceHistory:!!f.priceHistory,historyInterval:f.historyInterval||"Week",
+      showSubfolders:!!f.showSubfolders,priceHistory:!!f.priceHistory,historyInterval:f.historyInterval||"Week",
       ...(input.dataset.custom==="1"?{iconColor:input.value}:{}),
       ...(old?.parent===parent&&old.order!=null?{order:old.order}:{}),
       defaultStatus:+f.defaultStatus,defaultFinish:+f.defaultFinish,defaultTags:readTags(f.tags)};
@@ -1312,7 +1406,7 @@ async function submit(f){
   }
 }
 async function exportCards(){
-  const {openExport}=await import("./catalogue_export.js?v=2");
+  const {openExport}=await import("./catalogue_export.js?v=selection-1");
   openExport({dialog,modal,inv,rows,selected:state.selected,viewName:selectedName(),amount,finishName});
 }
 $('[data-do="export"]').title="Export cards";
@@ -1332,15 +1426,18 @@ async function run(cmd,id,button){
       else state.filters.minimum=+id;
       refresh({start:true});break;
     case "reprint":case "alternate":case "upscale":return cardAction(cmd,l);
-    case "printSelected":return printEntries([...state.selected]);
+    case "printSelected":return printEntries([...state.selected.keys()]);
     case "printCard":return printEntries([l.id]);
 
-    case "undo":
+    case "undo":{
+      const wasDefault=defaultSubfolders();
       await inv.revert();summary=inv.summary();
       if(state.filters.alternate)await loadArtwork();
       if(state.scope==="binder"&&+state.id>=inv.binders.length)setLocation("all");
+      if(wasDefault!==defaultSubfolders()||state.scope!=="binder")state.filters.subfolders=defaultSubfolders();
       state.filters.tags=state.filters.tags.filter(t=>summary.tags.has(t));
       state.selected.clear();refresh({keep:true});notify("Last change undone");break;
+    }
     case "home":navigate("all");break;
     case "scope":navigate(button.dataset.scope,id);break;
     case "browse":dialog("browse","Browse cards",updateSidebar());updatePrices();break;
@@ -1383,7 +1480,7 @@ async function run(cmd,id,button){
         tagsField(seed?.defaultTags,"Default tags")+
         "<p>Defaults apply to new cards and scans. Existing cards stay unchanged.</p>"+
         check("includeInUpgrades","Include free copies in Upgrades",seed.includeInUpgrades!==false)+
-        "<p>Excluding a binder also excludes its folders. Cards keep their reservations.</p>"+
+        check("showSubfolders",subfolderLabel,!!seed.showSubfolders)+
         check("priceHistory","Enable Price History",!!seed.priceHistory)+
         `<div id="historyOptions" ${seed.priceHistory?"":"hidden"}>`+
         field("Price history interval","historyInterval",choiceText(["Day","Week","Month","Quarter","Year"],seed.historyInterval||"Week"))+
@@ -1425,14 +1522,19 @@ async function run(cmd,id,button){
       state.filters.tags=[];delete state.filters.excluded;refresh({start:true});break;
     case "clear":{
       const key=button.dataset.key;
-      if(Array.isArray(state.filters[key]))state.filters[key]=state.filters[key].filter(v=>v!==id);
+      if(key==="subfolders")state.filters.subfolders=defaultSubfolders();
+      else if(Array.isArray(state.filters[key]))state.filters[key]=state.filters[key].filter(v=>v!==id);
       else delete state.filters[key];
       if(key==="mana")delete state.filters.operator;
       refresh({start:true});break;
     }
-    case "resetFilters":state.filters={tags:[]};state.q=q.value="";modal.close();refresh({start:true});break;
-    case "all":case "uncheck":state.selected=new Set(cmd==="all"?rows.map(r=>r.id):[]);lastCheck=null;drawContext();drawResults();break;
-    case "bulk":bulk(id);break;
+    case "resetFilters":state.filters=defaultFilters();state.q=q.value="";modal.close();refresh({start:true});break;
+    case "all":case "uncheck":
+      if(cmd==="all")checkLots(rows,true);
+      else state.selected.clear();
+      lastCheck=null;drawContext();drawResults();break;
+    case "move":return moveToBinder(state.selected.has(id)?null:lots.get(id));
+    case "bulk":return id==="move"?moveToBinder():bulk(id);
     case "assign":assign(l);break;
     case "assignSet":assignSet([l]);break;
     case "bulkSet":assignSet(selectedLots(),true);break;
@@ -1477,14 +1579,16 @@ root.addEventListener("click",ev=>{
     const id=elem.dataset.lot;
     const a=rows.findIndex(l=>l.id===lastCheck),z=rows.findIndex(l=>l.id===id);
     const range=ev.shiftKey&&a>=0?rows.slice(Math.min(a,z),Math.max(a,z)+1):[lots.get(id)];
-    for(const l of range)if(elem.checked)state.selected.add(l.id);else state.selected.delete(l.id);
+    checkLots(range,elem.checked);
     lastCheck=id;
     drawContext();drawResults();
     root.querySelector(`[data-lot="${id}"]`)?.focus({preventScroll:true});return;
   }
-  if(elem.matches("[data-page]")){
-    for(const l of pageItems())if(elem.checked)state.selected.add(l.id);else state.selected.delete(l.id);
-    drawContext();drawResults();return;
+  if(elem.matches("[data-select-all]")){
+    checkLots(rows,elem.checked);
+    lastCheck=null;
+    drawContext();drawResults();
+    $("[data-select-all]")?.focus({preventScroll:true});return;
   }
   const row=elem.closest("[data-key]");
   if(row)select(row.dataset.key);
@@ -1508,7 +1612,9 @@ root.addEventListener("change",ev=>{
         if(+fields[key].value===prev[key])fields[key].value=next[key];
       }
       if(fields.tags.value===prev.defaultTags.join(", "))fields.tags.value=next.defaultTags.join(", ");
-      if(fields.includeInUpgrades.checked===prev.includeInUpgrades)fields.includeInUpgrades.checked=next.includeInUpgrades;
+      for(const key of ["includeInUpgrades","showSubfolders"]){
+        if(fields[key].checked===prev[key])fields[key].checked=next[key];
+      }
       s.dataset.parent=s.value;
     }
     showIcon($(".icon-chooser").dataset.icon);
@@ -1533,6 +1639,11 @@ root.addEventListener("change",ev=>{
   if(k==="priceSource"){prices.source=s.value;refresh({start:true});}
   if(k==="set")navigate(s.value?"set":"sets",s.value);
   if(k==="deck")navigate(s.value?"deck":"decks",s.value);
+  if(k==="group"){
+    state.group=s.value;
+    try{localStorage.setItem(groupKey,state.group);}catch{}
+    refresh({start:true});
+  }
   if(k==="sort")setSort(s.value);
   if(k==="size"){state.size=+s.value;refresh({start:true});}
 });
@@ -1567,16 +1678,17 @@ $("#scroll").addEventListener("scroll",hideHover);
 // The shared document listener sees the catalogue host, so bind inside its shadow root.
 const cardTargets=".item[data-key], .tile[data-key], .hero[data-entry], .info[data-entry], #zoom img[data-entry]";
 const entryFor=target=>lots.get(target.dataset.key||target.dataset.entry);
+// The shared menu lives outside the catalogue shadow root.
+const assignItem=document.querySelector("#catalogueCardContextMenu [data-card-context-action=assign]");
+const moveItem=assignItem.cloneNode(false);
+moveItem.dataset.cardContextAction="move";
+assignItem.before(moveItem);
 const contextMenu=window.iMomirCardContextMenu.bind({
   menu:"catalogueCardContextMenu",root,targetSelector:cardTargets,
   canOpen:(target,event)=>!event.target.closest("input,textarea,select")&&!!entryFor(target),
   getSelectedCards(target){
     if(state.selected.size<2||!state.selected.has(entryFor(target)?.id))return [];
-    // Checked entries may span pages and need not have a rendered row.
-    return [...state.selected].map(id=>{
-      const l=lots.get(id);
-      return {dataset:{cardUuid:l.uid,cardName:card(l).card_name}};
-    });
+    return selectedLots().map(l=>({dataset:{cardUuid:l.uid,cardName:card(l).card_name}}));
   },
   prepare(target,menu){
     hideHover();
@@ -1594,7 +1706,9 @@ const contextMenu=window.iMomirCardContextMenu.bind({
     show("acquire",l.status===2);
     show("split",l.status!==2&&l.qty>1&&free(l)>0);
     show("delete",!used(l));
-    show("printSelected",state.selected.size>1&&state.selected.has(l.id));
+    const multi=state.selected.size>1&&state.selected.has(l.id);
+    moveItem.textContent=multi?`Move ${num(state.selected.size)} Selected to Binder`:"Move to Binder";
+    show("printSelected",multi);
     menu.querySelector(".foil-context-choices").hidden=true;
     menu.querySelector("[data-foil-expand]").setAttribute("aria-expanded","false");
   },
@@ -1687,7 +1801,9 @@ setMaximized(savedSize,false);
 if(tabs)new ResizeObserver(layout).observe(tabs);
 window.addEventListener("resize",layout);
 inv.load().then(()=>{
+  window.catalogueScanner?.restore(pendingScans);
   restoreBrowsing();
+  state.filters=defaultFilters();
   refresh({changed:true});
   if(state.scope==="binder")$("#sidebar .binder[aria-pressed=true]")?.scrollIntoView({block:"nearest"});
   $("#shell").inert=false;

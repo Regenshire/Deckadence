@@ -1,6 +1,6 @@
 "use strict";
 // Each capture can cover a whole page or just a few new cards.
-window.createBinderScan = function({$,base,cam,batch,printingKey,makeRow,releasePhoto,queuePhoto,draw,entry,edit,
+window.createBinderScan = function({$,base,cam,batch,printingKey,makeRow,releasePhoto,queuePhoto,applyRead,draw,entry,edit,
                                     cue,toast,controls,active}) {
 const panel=$("#binderResults"), entries=$("#pageEntries"), picker=$("#pagePicker");
 let pageIssue=null;
@@ -17,6 +17,21 @@ function markDuplicates() {
   // Single-card captures are deliberate. Binder pages deduplicate by printing
   // in capture order, regardless of reader completion, price or finish.
   const seen=new Map();
+  // Derive improvements from rows still present. Undoing the clearer page
+  // restores the old result and never overwrites a manual correction.
+  const better=new Map();
+  const prior=new Map(batch.map(row=>[row.id,row]));
+  for(const r of batch) {
+    if(!r.page) continue;
+    if(r.autoFinish && r.initialFinish && !r.manualFinish && !r.edited) r.finish=r.initialFinish;
+    const newer=better.get(r.id);
+    if(r.overlapId && !r.edited) {
+      if(r.state==="ready" && r.card) {
+        const same=newer && printingKey(r.card)===printingKey(newer.card);
+        better.set(r.overlapId,same && !r.detectedFinish && !r.manualFinish ? newer : r);
+      } else if(newer && r.state==="review") better.set(r.overlapId,newer);
+    }
+  }
   for(const r of batch) if(!r.page && r.card) seen.set(printingKey(r.card),r);
   for(let i=batch.length-1;i>=0;i--) {
     const r=batch[i];
@@ -26,6 +41,21 @@ function markDuplicates() {
     r.skipped=!!(first && one && r.includeUid!==key);
     r.duplicate=first?.page?"page "+first.page.number+", card "+first.slot:first?"a single-card scan":"";
     if(key && !first) seen.set(key,r);
+    const earlier=prior.get(r.overlapId);
+    if(one && !r.card && r.evidence==="title_only" && earlier?.state==="ready" &&
+       earlier.card?.name && earlier.card.name===r.candidates[0]?.name) {
+      r.skipped=true;
+      r.duplicate="page "+earlier.page.number+", card "+earlier.slot;
+    }
+    const newer=better.get(r.id);
+    if(!one || !newer || r.edited || r.manualFinish || r.includeUid) continue;
+    if(!r.card && r.state==="review") {
+      r.skipped=true;
+      r.duplicate="page "+newer.page.number+", card "+newer.slot;
+    } else if(key && key===printingKey(newer.card) && r.autoFinish &&
+              !r.detectedFinish && newer.detectedFinish && !newer.manualFinish && !newer.finishWarning) {
+      r.finish=newer.detectedFinish;
+    }
   }
 }
 function mode(enabled) {
@@ -123,8 +153,18 @@ function clear() {
   visiblePage=null;
   epoch++;cutting=false;controller?.abort();controller=null;
   entries.replaceChildren();
-  for(const row of batch) if(row.page) delete row.signature;
+  for(const row of batch) if(row.page) {
+    delete row.signature;
+    delete row.tracking;
+    delete row.reading;
+    delete row.overlapId;
+  }
   cam.markCards();
+}
+function restore(saved) {
+  number=Math.max(0,...pages().map(p=>p.number));
+  one=saved.one!==false;
+  markDuplicates();
 }
 function complete() {
   pageIssue=null;
@@ -134,8 +174,77 @@ function complete() {
   }
 }
 
-// Only reuse byte-identical crops. Even very similar artwork can have a
-// different collector number, so new views still go through the reader.
+// Link a card to the previous view only when its appearance is distinctive
+// and at least one other card moved with it. An identical crop is sufficient
+// on its own. Set codes and collector numbers still determine duplicates.
+function fingerprint(card) {
+  if(!card.tracking?.luma) return null;
+  const bytes=atob(card.tracking.luma);
+  const values=new Float32Array(26*36);
+  let sum=0,n=0,norm=0;
+  for(let y=4;y<40;y++) for(let x=3;x<29;x++) {
+    const v=bytes.charCodeAt(32*y+x);
+    values[n++]=v;sum+=v;
+  }
+  for(let i=0;i<n;i++) {values[i]-=sum/n;norm+=values[i]**2;}
+  if(norm<n*100) return null;
+  const scale=1/Math.sqrt(norm);
+  for(let i=0;i<n;i++) values[i]*=scale;
+  return values;
+}
+function similarity(a,b) {
+  if(!a || !b) return 0;
+  let score=0;
+  for(let i=0;i<a.length;i++) score+=a[i]*b[i];
+  return score;
+}
+// Express another card's center in this card's local axes. The distances
+// stay comparable while panning, rotating or moving the phone closer.
+function offset(card,other) {
+  const [a,b,,d]=card.points;
+  const [x,y]=other.points.reduce(([x,y],[u,v],i)=>
+    [x+(u-card.points[i][0])/4,y+(v-card.points[i][1])/4],[0,0]);
+  const bx=b[0]-a[0],by=b[1]-a[1],dx=d[0]-a[0],dy=d[1]-a[1];
+  const det=bx*dy-by*dx;
+  return [(x*dy-y*dx)/det,(y*bx-x*by)/det];
+}
+function overlap(rows,cards) {
+  const links=new Map();
+  if(!rows.length) return links;
+  const before=rows.map(fingerprint);
+  const pairs=[];
+  for(const card of cards) {
+    const sample=fingerprint(card);
+    const matches=rows.map((row,i)=>({row,score:card.signature===row.signature?1:similarity(sample,before[i])}))
+      .sort((a,b)=>b.score-a.score);
+    const best=matches[0];
+    if(best.score<.92 || best.score-(matches[1]?.score||0)<.05) continue;
+    pairs.push({...best,card});
+  }
+  const distinct=pairs.filter(p=>!pairs.some(q=>p!==q && p.row===q.row));
+  for(const p of distinct) {
+    const exact=p.row.signature===p.card.signature;
+    const aligned=distinct.some(q=>{
+      if(q===p) return false;
+      const [x,y]=offset(p.row,q.row),[u,v]=offset(p.card,q.card);
+      return Math.hypot(x-u,y-v)<.22;
+    });
+    if(exact || aligned) links.set(p.card,{...p,exact});
+  }
+  return links;
+}
+function reusable(link) {
+  const {row,card,score,exact}=link;
+  if(row.edited || row.manualFinish || row.state!=="ready" || !row.card || row.repeat) return false;
+  if(exact) return true;
+  // A fresh angle can uncover the foil star, even without sharper artwork.
+  if(row.autoFinish && !row.detectedFinish && !row.card.implicitFinish) return false;
+  // Never transfer an ambiguous printing or a learned correction by
+  // appearance. A sharper view gets another chance at the footer.
+  return score>.985 && row.evidence==="printing" && row.candidates.length===1 &&
+    card.tracking.width<=row.tracking.width*1.08 && card.tracking.detail<=row.tracking.detail*1.08;
+}
+
 function sameView(rows,cards) {
   return rows.length===cards.length && rows.every((r,i)=>r.signature===cards[i].signature);
 }
@@ -186,18 +295,22 @@ async function capture(photo,auto,phone={}) {
     }
     const last=latest(),existing=last?rowsFor(last):[];
     const repeat=sameView(existing,cards);
+    const links=!repeat && last && last.phoneBatch===phone.phoneBatch ? overlap(existing,cards) : new Map();
     const page=repeat?last:{number:++number};
     Object.assign(page,phone,{ratio});
     visiblePage=page;
     whole=false;viewing=0;entries.scrollTop=0;
     for(const [i,card] of cards.entries()) {
       const row=repeat?existing[i]:makeRow("");
-      Object.assign(row,{points:card.points,signature:card.signature});
+      Object.assign(row,{points:card.points,signature:card.signature,tracking:card.tracking});
       if(repeat && (row.edited || row.state==="ready" || row.state==="working")) continue;
       if(repeat) releasePhoto(row);else batch.unshift(row);
       const blob=photoBlob(card.jpeg);
       Object.assign(row,{crop:URL.createObjectURL(blob),state:"working",page,slot:i+1,reason:""});
-      queuePhoto(row,blob);
+      const link=links.get(card);
+      if(link) row.overlapId=link.row.id;
+      if(one && link && link.row.reading && reusable(link)) applyRead(row,link.row.reading);
+      else queuePhoto(row,blob);
     }
     if(repeat && !auto) toast("Already scanned");
     return {name:"Page "+page.number};
@@ -213,6 +326,6 @@ async function capture(photo,auto,phone={}) {
     if(valid()) {cutting=false;controller=null;draw();}
   }
 }
-return {markDuplicates,counted,ready,included,mode,render,clear,complete,undoPage,latest,busy,capture,summary,marks,rowsFor,
+return {restore,markDuplicates,counted,ready,included,mode,render,clear,complete,undoPage,latest,busy,capture,summary,marks,rowsFor,
   get pageIssue(){return pageIssue;},get visiblePage(){return visiblePage;},get one(){return one;},get cutting(){return cutting;}};
 };

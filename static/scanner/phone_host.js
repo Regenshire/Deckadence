@@ -72,7 +72,7 @@ function fail(message) {
   text("linkError",message);
   cue("warn","mobile-screen-button","Phone disconnected",message);
 }
-async function begin(live=false) {
+async function begin(live=true) {
   if(busy) return;
   const id=++run;
   clearTimeout(timer);

@@ -347,7 +347,8 @@ def register_phone(app, services):
                 result = dict(status="unavailable",cards=[])
             card = (result["cards"][0] if result["cards"] and result["status"]
                     not in ("unknown","unresolved","unavailable") else {})
-            name = card.get("name", "")
+            retry_printing = automatic and result.get("evidence") == "title_only"
+            name = "" if retry_printing else card.get("name", "")
             printing = card.get("printingId") or card.get("uid")
             with hub.lock:
                 if hub.current() is not link:
@@ -360,6 +361,8 @@ def register_phone(app, services):
                 if name:
                     link.last_printing = printing
                 receipt = dict(seq=seq,name=name,duplicate=bool(duplicate),unavailable=result["status"]=="unavailable")
+                if retry_printing:
+                    receipt["retryPrinting"] = True
                 if result.get("evidence") == "empty":
                     receipt["empty"] = True
                 link.receipts[nonce] = receipt

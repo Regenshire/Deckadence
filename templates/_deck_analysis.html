@@ -12,6 +12,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/deck_opening.css',v='1') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/deck_win_conditions.css',v='2') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/deck_strategy.css',v='2') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/deck_upgrades.css',v='1') }}">
     <dialog id="deckAnalysis" aria-labelledby="da-title">
       <header id="da-banner"></header>
       <nav id="da-nav" aria-label="Analysis sections"></nav>
@@ -21,6 +22,7 @@
       </div>
       <footer id="da-footer"></footer>
     </dialog>
+    {% include "_deck_upgrades.html" %}
     <dialog id="details" aria-labelledby="detail-title"></dialog>
   </template>
 </div>
@@ -32,4 +34,5 @@
 <script src="{{ url_for('static', filename='js/deck_win_conditions.js',v='conditions-42') }}"></script>
 <script src="{{ url_for('static', filename='js/deck_strategy.js',v='connive-38') }}"></script>
 <script src="{{ url_for('static', filename='js/deck_score_trial.js',v='changer-36') }}"></script>
-<script src="{{ url_for('static', filename='js/deck_analysis.js',v='evidence-42') }}"></script>
+<script src="{{ url_for('static', filename='js/deck_upgrades.js',v='1') }}"></script>
+<script src="{{ url_for('static', filename='js/deck_analysis.js',v='upgrades-1') }}"></script>

@@ -6083,6 +6083,7 @@
   }
 
   const deckbuilderStatsModal = window.DeckAnalysis.init({
+    onUpgrade: applyDeckbuilderPayload,
     selectInBuilder: selectLabCards,
     openButtonId: "deckbuilderStatsButton",
     getDeckId: () => workspace.dataset.deckId,

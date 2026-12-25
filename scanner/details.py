@@ -2,6 +2,7 @@
 
 import sqlite3
 from contextlib import closing
+from functools import lru_cache
 
 import cv2 as cv
 import numpy as np
@@ -67,22 +68,28 @@ def lookup(database, model, ids):
     if not remaining:
         return found
     path = references.location(database)
-    if path.is_file():
-        try:
-            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.05)) as db:
-                for start in range(0, len(remaining), 500):
-                    batch = remaining[start : start + 500]
-                    rows = db.execute(
-                        "SELECT uid,descriptor FROM printing_v1 WHERE uid IN ("
-                        + ",".join("?" for _ in batch)
-                        + ")",
-                        batch,
-                    )
-                    found.update(
-                        (key, value)
-                        for key, value in rows
-                        if isinstance(value, bytes) and len(value) == LENGTH
-                    )
-        except sqlite3.Error:
-            pass  # An older or busy supplement must never block recognition.
+    try:
+        # A scan can verify the same name against several candidate outlines.
+        # Reuse only public reference bytes, keyed by database revision.
+        stat = path.stat()
+        found.update(_local_rows(path, tuple(remaining), stat.st_mtime_ns, stat.st_size))
+    except (OSError, sqlite3.Error):
+        pass  # Never cache a failed/busy read or block the camera on a missing supplement.
     return found
+
+
+@lru_cache(maxsize=48)
+def _local_rows(path, ids, modified, size):
+    rows = {}
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.05)) as db:
+        for start in range(0, len(ids), 500):
+            batch = ids[start : start + 500]
+            result = db.execute(
+                "SELECT uid,descriptor FROM printing_v1 WHERE uid IN ("
+                + ",".join("?" for _ in batch)
+                + ")",
+                batch,
+            )
+            rows.update((key, value) for key, value in result
+                        if isinstance(value, bytes) and len(value) == LENGTH)
+    return rows

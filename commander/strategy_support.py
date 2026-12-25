@@ -276,6 +276,33 @@ def _mechanics(leader):
         yield "Free casts from the library", lambda c: c["mv"] > 0 and c["mv"] % 2 == odd and not c["x"], True
 
 
+def card_facts(c):
+    """The same rules and face conventions for scoring and proposed cards."""
+    line = c["type_line"].lower().split(" // ")[0]
+    value = c["mana_value"]
+    power = str(c.get("power") or "")
+    toughness = str(c.get("toughness") or "")
+    return dict(card=c, power=int(power) if power.isdecimal() else -1, type=line,
+                 toughness=int(toughness) if toughness.isdecimal() else -1,
+                 keywords={k.lower() for k in (c.get("keywords") or ())}, subtypes=set(line.partition("—")[2].split()), mv=value,
+                 x="{X}" in (c.get("mana_cost") or ""), tags=c.get("roleTags") or {},
+                 rules=(c.get("text") or "").lower(), spell="instant" in line or "sorcery" in line)
+
+
+def matching_rules(commanders):
+    """Match a proposed card against the active commander's support rules."""
+    rules = [(leader["card_name"], reason, applies)
+             for leader in commanders for reason, applies, *_ in _mechanics(leader)]
+
+    def match(card):
+        if not rules:
+            return []
+        facts = card_facts(card)
+        return [(leader, reason) for leader, reason, applies in rules if applies(facts)]
+
+    return match
+
+
 def support(cards, commanders, lands, early_ids, *, payments=None):
     """Map each library slot to the strongest applicable rule, with no stacking."""
     size = sum(c["quantity"] for c in cards if c["role"]=="main")
@@ -312,13 +339,7 @@ def support(cards, commanders, lands, early_ids, *, payments=None):
         value = c.get("mana_value")
         if c["role"]!="main" or "land" in line.split() or value is None:
             continue
-        power = str(c.get("power") or "")
-        toughness = str(c.get("toughness") or "")
-        facts = dict(card=c, power=int(power) if power.isdecimal() else -1, type=line,
-                     toughness=int(toughness) if toughness.isdecimal() else -1,
-                     keywords={k.lower() for k in (c.get("keywords") or ())}, subtypes=set(line.partition("—")[2].split()), mv=value,
-                     x="{X}" in (c.get("mana_cost") or ""), tags=c.get("roleTags") or {},
-                     rules=(c.get("text") or "").lower(), spell="instant" in line or "sorcery" in line)
+        facts = card_facts(c)
         for leader, cost, rules, power_discount in active:
             if cost is None:
                 continue

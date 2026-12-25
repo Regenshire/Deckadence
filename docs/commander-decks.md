@@ -17,6 +17,18 @@ Choose **Deck Analysis** below the report card or in the Deck Builder toolbar. C
 - **Detailed charts** includes Balance, Types & subtypes and EDHREC. **Deck data** explains missing printings, unknown mana values and incomplete lists. It also flags Commander card pool, color identity, copy limit and commander selection issues. You can keep editing and saving with any of these notes present.
 - **Deck data → Possible companions** shows sideboard cards with the companion ability. Select one to read its restriction. Check the starting deck against that restriction before declaring a companion. Sideboard cards stay out of the library, deck total, combo checks and scoring.
 
+### Suggest Upgrades
+
+In **Commander Decks** or **Deck Builder**, open a Commander deck and choose **Deck Analysis → Suggest Upgrades**. Start with nine additions or change the count. Choose Auto, Mana Base, Game Plan, Interaction, Speed, or a removal category. Mixed Removal looks for answers to creatures, artifacts and enchantments.
+
+**Only available cards from Upgrades** starts on. This uses unreserved owned cards and proxies in eligible binders. Turn it off to search the wider card library. Cards already in the deck or sideboard are excluded across printings.
+
+Deckadence ranks cards locally using the commander’s abilities, card text and patterns in bundled Commander decks. Choose a target bracket and whether to allow new Game Changers. The current deck counts toward the limits. The cEDH option favors early plays and uses the uncapped bracket. Check timing and combo intent in Bracket Lab.
+
+- Select a row for its reasoning and printing. Use the checkboxes to choose cards.
+- **Add to Sideboard** keeps the main deck intact. **Suggest cards to remove** starts off. Turn it on to review one-for-one swaps and their trade-offs. You can undo the changes before closing the suggestions.
+- **Print Selected** creates a new editable print run named `YYYY-MM-DD UPGRADE - DECK NAME`. Only the checked additions go into the run, even when viewing swaps. Printing leaves the deck unchanged.
+
 ### Deck Strategy
 
 Open a Commander deck and select **Deck Analysis → Deck Strategy**. You can also follow **Deck Strategy** from the sample play pattern on **Overview**. Deck Builder includes your unsaved edits. Reopen analysis after changing the list.

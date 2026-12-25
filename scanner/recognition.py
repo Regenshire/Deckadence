@@ -19,9 +19,15 @@ _NUM = r"([A-Z]?-?[0-9OIL]{1,5}[A-Z★]?(?:\s*/\s*\d{1,5})?)"
 _COLLECTOR = re.compile(r"^(?:[CURMLSPT]\s+|#\s*)?" + _NUM + r"(?:\s+[CURMLSPT])?$")
 
 
+# Modern promos put P in the rarity slot. A short event label may follow
+# the four digits. A literal collector suffix (115p) stays part of the number.
+_PROMO_LINE = re.compile(r"^P\s*(\d{4})(?:\s+[A-Z][A-Z '\-]+)?$")
+
+
 def parse_footer(text):
     """Extract unambiguous printed fields from a cropped footer OCR result."""
     sets, languages, numbers, markers = set(), set(), set(), set()
+    promo_numbers = set()
     for line in normalize("NFKC", text or "").upper().splitlines():
         line = line.strip()
         if not line:
@@ -34,6 +40,11 @@ def parse_footer(text):
             if mark in ("★", "•"):
                 markers.add(mark)
             continue
+        promo = _PROMO_LINE.fullmatch(line)
+        if promo:
+            promo_numbers.add(promo[1])
+            numbers.add(promo[1])
+            continue
         match = _COLLECTOR.fullmatch(line)
         if match and any(ch.isdigit() for ch in match[1]):
             numbers.add(match[1].replace(" ", ""))
@@ -41,6 +52,7 @@ def parse_footer(text):
         "set_code": next(iter(sets)) if len(sets) == 1 else "",
         "collector_number": next(iter(numbers)) if len(numbers) == 1 else "",
         "language": next(iter(languages)) if len(languages) == 1 else "",
+        "promo_indicator": bool(promo_numbers) and len(numbers) == 1,
         "premium_marker": markers == {"★"} if len(markers) == 1 else None,
         "conflicting_fields": [key for key, values in (
             ("set_code", sets), ("collector_number", numbers),
@@ -52,6 +64,8 @@ def identify(index, reading: Reading, *, footer="", symbol_index=None, symbol_cr
     """Combine primary evidence. Never count copies or assume an unknown finish."""
     fields = parse_footer(footer)
     conflicts = list(fields["conflicting_fields"])
+    if fields["promo_indicator"]:
+        reading = replace(reading, promo_indicator=True)
     for key, canonical in (("collector_number", lambda x: _unpadded(_number(x))), ("set_code", _code)):
         value = getattr(reading, key)
         if fields[key] and canonical(value) and canonical(value) != canonical(fields[key]):

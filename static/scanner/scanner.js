@@ -90,7 +90,7 @@ let readerState="Preparing local AI…";
 let retryTimer, retryDelay=2000, readerCheck=0, offline=false;
 const head=()=>batch.find(r=>!r.skipped && r.state!=="empty");
 const byId=id=>batch.find(r=>r.id===Number(id));
-const reviewCount=()=>batch.filter(r=>r.state==="review").length;
+const reviewCount=()=>batch.filter(r=>!r.skipped && r.state==="review").length;
 const sources=new Map();
 const dest = r => r.status+" / "+inv.binderPath(r.binder);
 function makeRow(crop) {
@@ -112,7 +112,8 @@ function subline(r) {
   const finish = !finishes.includes(r.finish) ? "" : `<span>·</span> <span class="${r.finish==="Foil"?"foil":""}">${E(r.finish==="Foil"?foilLabel(r.card):r.finish)}</span>`;
   return `${setIcon(r.card)} ${E(r.card.code)} <span>#${E(r.card.no)}</span> ${finish}`;
 }
-const title = r => r.card?.name || (r.state==="working"?"Identifying…":"Select a card");
+const title = r => r.card?.name || (r.evidence==="title_only" && r.candidates[0]?.name) ||
+  (r.state==="working"?"Identifying…":"Select a card");
 function entry(r,compact=true,badge="",cls="") {
   const item=`<button class="entry ${cls}" data-act="edit" data-id="${r.id}" title="${E(r.reason||dest(r))}">
     ${badge}${mini((r.edited || !r.crop) && imagePath(r.card) || r.crop)}<span class="idtext"><strong>${E(title(r))}</strong><span class="edition">${subline(r)}</span></span>
@@ -135,7 +136,7 @@ function last(r,pending) {
       <div>
         <div class="name-line"><button class="plain" data-act="edit" title="Edit capture">${E(title(r))}</button></div>
         <div class="edition-line">${setIcon(p)}<span class="cut">${E(p?.set || (r.state==="working"?"Reading the card…":"Printing unknown"))}</span></div>
-        <span class="edition">${p?E(p.code+" · #"+p.no+(r.finish==="Foil"&&foilLabel(p)!=="Foil"?" · "+foilLabel(p):"")):r.state==="working"?pending+" still processing":"Choose the correct card"}${r.edited?" · Edited":r.evidence==="learned"?" · Saved correction":r.evidence?" · AI match":""}</span>
+        <span class="edition">${p?E(p.code+" · #"+p.no+(r.finish==="Foil"&&foilLabel(p)!=="Foil"?" · "+foilLabel(p):"")):r.state==="working"?pending+" still processing":"Choose the correct card"}${r.edited?" · Edited":r.evidence==="learned"?" · Saved correction":r.evidence==="title_only"?" · Name only":r.evidence?" · AI match":""}</span>
       </div>
     </div>
     ${p && r.finishWarning?`<div class="scan-warning">${E(r.finishWarning)}</div>`:""}
@@ -148,9 +149,36 @@ function last(r,pending) {
       ${btn("edit",p?"Printings":"Edit details","repeat")}
     </div>`;
 }
+const draft=window.createScanDraft({inv,base,toast});
+let resumedMode=null;
+function saveDraft(){
+  draft.save(batch,defaults,{binderMode:resumedMode??cam.binder,one:binderScan.one,compareArt,wishScope,filterTags});
+}
+function restore(count){
+  onCount=count;
+  if(modal.open || saving) return;
+  const saved=draft.load();
+  if(!saved) return;
+  batch.length=0;
+  for(const row of saved.rows) {
+    batch.push(row);
+    serial=Math.max(serial,row.id);
+  }
+  if(batch.length) {
+    defaults=saved.defaults;
+    compareArt=saved.compareArt;
+    wishScope=saved.wishScope;
+    filterTags=saved.filterTags;
+    resumedMode=saved.binderMode;
+  } else resumedMode=null;
+  binderScan.restore(saved);
+  onCount?.(binderScan.counted().length);
+  saveDraft();
+}
 function draw() {
   for(const item of batch) if(item.card)item.finish=finishOf(item);
   binderScan.markDuplicates();
+  if(modal.open) saveDraft();
   const all=binderScan.counted(), r=head(), reviews=reviewCount(), pending=all.filter(x=>x.state==="working").length;
   $("#destination").innerHTML=`${I(defaults.status==="Wish list"?"star":"book")}<span class="cut">${E(dest(defaults))}</span>${I("chevron-down")}`;
   $("#last").innerHTML=cam.binder?"":last(r,pending);
@@ -350,14 +378,14 @@ function settings() {
     <label class="field">Resolution<select name="resolution">${cam.lens.options()}</select></label>
     <p class="hint">${E(cam.details())}</p>
     ${cam.active?btn("focusControls","Adjust focus in live view","sliders","plain text"):""}
-    <p class="hint">Closing the scanner clears photos. Pending card details stay in this tab until you reload or leave the catalogue.</p>
+    <p class="hint">Closing the scanner clears photos. Unfinished batches resume automatically in this browser.</p>
   </form>`,cancel+'<button class="primary" form="config">Apply settings</button>');
 }
 function list(kind,reset=true) {
   const finishing=kind==="finish", all=binderScan.counted(), ready=all.filter(r=>r.state==="ready"), pending=all.filter(r=>r.state==="working");
   const summary=`<div class="summary"><b>${cardCount(sum(all))} · ${plural(unique(all),"printing")}</b>
     ${finishing?`<p>${cardCount(sum(ready))} ready. ${reviewCount()?plural(reviewCount(),"scan")+" to review.":""} ${pending.length?pending.length+" still processing.":""}</p>
-      <p class="hint">Only ready cards will be added to your catalogue. Scans in review stay in this tab.</p><p class="save-error" role="alert"></p>`:""}</div>`;
+      <p class="hint">Only ready cards will be added to your catalogue. Scans in review stay in the batch.</p><p class="save-error" role="alert"></p>`:""}</div>`;
   const filters=["All","Ready","Review",...(pending.length?["Identifying"]:[])];
   if(!filters.includes(tab)) tab="All";
   const filtered=t=>all.filter(r=>t==="All"||r.state===({Ready:"ready",Review:"review",Identifying:"working"})[t]);
@@ -492,7 +520,9 @@ async function commit() {
       return [id,{id,uid:r.card.uid,qty:r.qty,status:statuses.indexOf(r.status),
         finish:finishes.indexOf(r.finish),binder,tags:r.tags,assign:{}}];
     });
-    const saved=await onSave(entries.reverse());
+    const receipt=draft.receipt(batch);
+    saveDraft();
+    const saved=await onSave(entries.reverse(),receipt);
     for(const r of added)r.entryId=saved?.targets?.[r.entryId]||r.entryId;
     // A correction failure must never retry a committed catalogue transaction.
     try { await rememberCorrections(added); }
@@ -514,6 +544,7 @@ async function commit() {
   for(const row of batch) if(!binderScan.included(row)) releasePhoto(row);
   batch.length=0;
   batch.push(...remaining);
+  draft.complete();
   binderScan.complete();
   refreshRepeats();
   sheet.close();draw();
@@ -552,7 +583,10 @@ function recognize(blob,token) {
   return task;
 }
 function applyRead(r,read) {
-  r.card=["unknown","unresolved","unavailable"].includes(read.status)?null:read.cards[0]||null;
+  // An overlapping view can settle a name-only binder read. Keep the
+  // shortlist editable without adding an arbitrary edition to the batch.
+  const nameOnly=r.page && read.evidence==="title_only";
+  r.card=nameOnly || ["unknown","unresolved","unavailable"].includes(read.status)?null:read.cards[0]||null;
   r.candidates=read.cards;
   r.evidence=read.evidence;
   r.originalUid=r.card?.uid;
@@ -561,11 +595,19 @@ function applyRead(r,read) {
   r.regions=read.regions;
   r.rotation=read.rotation;
   const actual=({nonfoil:"Regular",foil:"Foil",etched:"Etched"})[read.finish?.finish];
+  if(r.page) {
+    r.autoFinish=r.finish==="Auto";
+    r.detectedFinish=read.finish?.reason==="camera_separator"?actual:null;
+    // Only retain response fields needed to reuse a crop.
+    const {status,cards,evidence,finish,rotation,regions,mark}=read;
+    r.reading={status,cards,evidence,finish,rotation,regions,mark};
+  }
   if(r.finish==="Auto" && actual) r.finish=actual;
   const choices=read.finish?.allowed || [];
   const sole=choices.length===1?({foil:1,etched:2})[choices[0]]:0;
   if(r.card && sole && r.card.implicitFinish==null)r.card.implicitFinish=sole;
   if(r.card)r.finish=finishOf(r);
+  if(r.page && r.card) r.initialFinish=r.finish;
   const metadataConflict=choices.length && finishes.includes(r.finish) &&
     !choices.includes(({Regular:"nonfoil",Foil:"foil",Etched:"etched"})[r.finish]);
   const conflict=metadataConflict || read.finish?.status==="review" || (actual && r.finish!==actual);
@@ -575,8 +617,10 @@ function applyRead(r,read) {
     "The finish marking is unclear."):"";
   // The batch is editable. Only a photo with no identity needs a decision.
   r.state=r.card?"ready":"review";
-  if(!r.card) r.reason=read.status==="unavailable"?"Reader offline. Choose a card manually.":"The printing could not be read. Search for it by name or set.";
+  if(nameOnly) r.reason="Name recognized. Show the card again to read its set and number, or choose the printing below.";
+  else if(!r.card) r.reason=read.status==="unavailable"?"Reader offline. Choose a card manually.":"The printing could not be read. Search for it by name or set.";
   else if(r.finishWarning) r.reason=r.finishWarning;
+  else if(read.evidence==="title_only") r.reason="Name recognized. Check the set and card number under Printings.";
   else if(read.evidence==="standard_printing") r.reason="Standard printing selected. The † variant is available under Printings.";
   else if(read.evidence==="learned") r.reason="Matched a saved correction on this computer.";
   else if(read.mark) r.reason="A possible stamp was detected. Use Stamp to inspect it.";
@@ -596,6 +640,7 @@ async function identify(r,blob,token) {
     const read=await response.json();
     if(controller!==currentRead || (token ? !token.valid() : (!batch.includes(r) || r.edited))) return {};
     if(token && read.evidence==="empty") return {empty:true};
+    if(token && read.evidence==="title_only") return {retryPrinting:true};
     applyRead(r,read);
     if(r.page && !r.card && (read.evidence==="empty" || (!read.cards.length &&
        r.points.some(([x,y])=>Math.min(x,y,1-x,1-y)<.007)))) {
@@ -756,7 +801,7 @@ async function prepareReader() {
 function open({status,binder,tags,filterTags:filters=[],save,count,phone=false}) {
   if(modal.open) return;
   onSave=save;
-  onCount=count;
+  restore(count);
   if(!defaults || !batch.length) {
     defaults={status:statuses[status],binder,
       tags:[...tags],finish:"Auto",qty:1};
@@ -764,6 +809,12 @@ function open({status,binder,tags,filterTags:filters=[],save,count,phone=false})
     filterTags=[...filters];
   }
   modal.showModal();
+  if(resumedMode!==null){
+    const binder=resumedMode;
+    resumedMode=null;
+    binderScan.mode(binder);
+    toast("Resumed "+plural(binderScan.counted().length,"scan"));
+  }
   monitorCleanup();
   prices.scanning(true);
   sounds?.open();
@@ -928,7 +979,7 @@ root.addEventListener("change",e=>{
   }
   if(el.id==="finishChoice" && head()) {
     const r=head();
-    r.finish=el.value;
+    r.finish=el.value;r.manualFinish=true;
     if(r.card) {
       if(r.finishWarning) {r.finishWarning="";r.reason="";}
       draw();
@@ -990,10 +1041,10 @@ document.addEventListener("visibilitychange",()=>{
   if(modal.open) setPause(document.hidden);
 });
 window.addEventListener("beforeunload",e=>{
-  if(binderScan.counted().length) {e.preventDefault();e.returnValue=true;}
+  if(draft.failed && binderScan.counted().length) {e.preventDefault();e.returnValue=true;}
 });
 const canScan=()=>!phoneHost.active && modal.open && !document.hidden && !sheet.open && !picker.open && !zoom.open && !saving;
-const binderScan=window.createBinderScan({$,base,cam,batch,printingKey,makeRow,releasePhoto,queuePhoto,draw,entry,edit,
+const binderScan=window.createBinderScan({$,base,cam,batch,printingKey,makeRow,releasePhoto,queuePhoto,applyRead,draw,entry,edit,
   cue,toast,controls,active:()=>modal.open});
 cam.init({$,cue,controls,capture,recognize,canScan,toast,source,
   canWatch:()=>!cam.binder || !binderScan.busy(),readPage:binderScan.capture});
@@ -1011,7 +1062,7 @@ function phoneLatest() {
     binder:cam.binder,reading:binderScan.busy(),one:binderScan.one,visible:!!page && binderScan.visiblePage===page,
     issue:cam.binder && binderScan.pageIssue?.phoneBatch===phoneBatch?binderScan.pageIssue:null,
     page:mobilePage?{number:page.number,...binderScan.summary(page),marks:binderScan.marks(page),
-      pockets:binderScan.rowsFor(page).map(row=>({slot:row.slot,name:row.card?.name||"",code:row.card?.code||"",
+      pockets:binderScan.rowsFor(page).map(row=>({slot:row.slot,name:(row.card||row.evidence==="title_only")?title(row):"",code:row.card?.code||"",
         no:row.card?.no||"",finish:finishOf(row),foilLabel:foilLabel(row.card),duplicate:!!row.duplicate,skipped:row.skipped}))}:null,
     seq:mobilePage?.phoneSeq||r?.phoneSeq||0,name:r?.card?.name||"",code:r?.card?.code||"",no:r?.card?.no||"",
     finish:r?finishOf(r):defaults?.finish,foilLabel:foilLabel(r?.card),qty:sum(binderScan.ready()),ready:r?.state==="ready",
@@ -1052,9 +1103,13 @@ async function phoneDelivery(event,blob) {
     refreshRepeats();draw();if(!match) cue("good","circle-check","Card changed",card.name);
   }
   if(event.kind==="finish" && r.card && finishes.includes(event.finish)) {
-    r.finish=event.finish;r.finishWarning="";r.reason="";draw();
+    r.finish=event.finish;r.manualFinish=true;r.finishWarning="";r.reason="";draw();
   }
 }
 const phoneHost=window.createPhoneHost?.({$,base,cam,cue,draw,latest:phoneLatest,deliver:phoneDelivery,connect,toast}) || {active:false,stop(){}};
-window.catalogueScanner={open,previewSound:sounds?.master?level=>sounds.preview(level):null};
+window.addEventListener("storage",e=>{
+  if(e.key===draft.key && onCount && !modal.open) restore(onCount);
+});
+window.addEventListener("pageshow",e=>{if(e.persisted && onCount) restore(onCount);});
+window.catalogueScanner={open,restore,previewSound:sounds?.master?level=>sounds.preview(level):null};
 })();

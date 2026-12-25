@@ -233,6 +233,7 @@ function init(config) {
       <h2>${esc(d.name||'Untitled deck')} ${mana(d.identity)}</h2>
       <div class="da-byline">${esc([d.commander,d.type].filter(Boolean).join(' · '))}</div></div>
       ${result}
+      ${d.isCommander&&upgrades?'<button class="primary" id="open-upgrades" data-da="upgrades">'+icon('wand-magic-sparkles')+' Suggest Upgrades</button>':''}
       <div class="da-controls"><button class="tiny plain" aria-label="Maximize analysis" data-da="expand">${icon('expand')}</button>
       <button class="tiny plain" aria-label="Close analysis" data-da="close" autofocus>${icon('xmark')}</button></div>`;
   }
@@ -2176,8 +2177,12 @@ function init(config) {
       panel.innerHTML=`<div class="empty" role="alert">Analysis is unavailable. Your deck can still be edited and saved.<br><button data-da="retry">Retry</button></div>`;
     }
   }
+  const upgrades=window.DeckUpgrades?.init({root,config,imageUrl,refreshAnalysis(){
+    if(modal.open){close();open()}
+  }});
   function close(){
     if(!modal.open)return;
+    upgrades?.close();
     openingAnalysis?.dispose();
     openingAnalysis=null;
     clearTimeout(inspectTimer);
@@ -2242,6 +2247,10 @@ function init(config) {
     }
     if(t.combo)return comboDetail(t.combo,Number(t.index));
     if(t.lab)return labAction(t.lab,t.id);
+    if(t.da==='upgrades'&&d.isCommander){
+      const url=host.dataset.url.replace(/\/0\/analysis$/, '/'+encodeURIComponent(deckId)+'/upgrades');
+      return upgrades.open(d,url,d.art?host.dataset.art+d.art:a.leaders[0]?.raw.image);
+    }
     if(t.da==='guidance')return compareRules();
     if(t.da==='close')return close();
     if(t.da==='retry'){close();open();return}

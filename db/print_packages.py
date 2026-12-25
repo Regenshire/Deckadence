@@ -92,7 +92,8 @@ def get_package(package_id):
         return package
 
 
-def create_package(name):
+@isolation_operation
+def create_package(name, entries=None):
     name = _name(name)
     with closing(get_db_connection()) as conn, conn:
         ensure_schema(conn)
@@ -100,6 +101,8 @@ def create_package(name):
         package_id = conn.execute('INSERT INTO print_packages(name,created_at,updated_at) VALUES (?,?,?)',
                                   (name, now, now)).lastrowid
         _record(conn, package_id, 'Created custom print run.')
+        if entries is not None:
+            _add_cards(conn, package_id, entries)
         return package_id
 
 
@@ -156,24 +159,28 @@ def add_cards(package_id, entries):
     """Insert quantities together; an invalid printing rolls back the whole import."""
     if not entries:
         raise ValueError('Choose at least one card to add.')
-    count = 0
     with closing(get_db_connection()) as conn, conn:
         ensure_schema(conn)
         conn.execute('BEGIN IMMEDIATE')
         _require(conn, package_id)
-        order = conn.execute('SELECT COALESCE(MAX(card_order),0) FROM print_package_cards WHERE package_id=?', (package_id,)).fetchone()[0]
-        for entry in entries:
-            quantity = entry.get('quantity', 1)
-            if type(quantity) is not int or not 1 <= quantity <= 10000 or count + quantity > 10000:
-                raise ValueError('Import between 1 and 10,000 cards at a time.')
-            card = _card(conn, str(entry.get('card_uuid') or ''))
-            foil = entry.get('is_foil') is True
-            conn.executemany('''INSERT INTO print_package_cards
-                (package_id,card_order,card_uuid,card_json,sheet_is_foil,foil_type) VALUES (?,?,?,?,?,?)''',
-                [(package_id, order+i+1, card['card_uuid'], json.dumps(card), int(foil), 'foil' if foil else '') for i in range(quantity)])
-            order += quantity
-            count += quantity
-        _record(conn, package_id, f'Added {count} card(s).')
+        return _add_cards(conn, package_id, entries)
+
+
+def _add_cards(conn, package_id, entries):
+    count = 0
+    order = conn.execute('SELECT COALESCE(MAX(card_order),0) FROM print_package_cards WHERE package_id=?', (package_id,)).fetchone()[0]
+    for entry in entries:
+        quantity = entry.get('quantity', 1)
+        if type(quantity) is not int or not 1 <= quantity <= 10000 or count + quantity > 10000:
+            raise ValueError('Import between 1 and 10,000 cards at a time.')
+        card = _card(conn, str(entry.get('card_uuid') or ''))
+        foil = entry.get('is_foil') is True
+        conn.executemany('''INSERT INTO print_package_cards
+            (package_id,card_order,card_uuid,card_json,sheet_is_foil,foil_type) VALUES (?,?,?,?,?,?)''',
+            [(package_id, order+i+1, card['card_uuid'], json.dumps(card), int(foil), 'foil' if foil else '') for i in range(quantity)])
+        order += quantity
+        count += quantity
+    _record(conn, package_id, f'Added {count} card(s).')
     return count
 
 

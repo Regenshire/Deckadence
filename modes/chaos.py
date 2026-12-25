@@ -14,6 +14,7 @@ from pypdf import PdfWriter
 from plugin_system.spot_foil_pdf import append_print_pdf, finish_print_pdf_merge
 
 from paths import RUNTIME_PACK_ART_DIR
+from db.card_treatments import has_named_back
 
 from settings import (
     ALLOWED_CHAOS_BOOSTER_TYPES,
@@ -6620,6 +6621,8 @@ def normalize_chaos_pack_export_format(export_format):
 
 def get_chaos_export_card_identity(card, include_printing=False):
     card_name = (card.get("card_name") or "").strip()
+    if has_named_back(card.get("layout"), card.get("is_dual_faced")):
+        card_name = card_name.partition(" // ")[0]
 
     if not card_name:
         return ""
@@ -6662,10 +6665,24 @@ def build_chaos_pack_export_text(opened_pack, export_format):
     if not cards:
         raise ValueError("Opened Chaos Draft pack did not contain any cards.")
 
+    # Saved packs and print packages may predate layout metadata. Resolve just
+    # the multi-name printings in one query without changing their saved names.
+    unknown = {c["card_uuid"] for c in cards if c.get("card_uuid") and not c.get("layout")
+               and " // " in (c.get("card_name") or "")}
+    faces = {}
+    if unknown:
+        with closing(get_db_connection()) as conn:
+            faces = {uid: (layout, dual) for uid, layout, dual in conn.execute("""
+                SELECT card_uuid, layout, is_dual_faced FROM chaos_cards
+                WHERE card_uuid IN (SELECT value FROM json_each(?))
+            """, (json.dumps(list(unknown)),))}
+
     quantity_by_identity = {}
     ordered_identities = []
 
     for card in cards:
+        if meta := faces.get(card.get("card_uuid")):
+            card = dict(card, layout=meta[0], is_dual_faced=meta[1])
         card_identity = get_chaos_export_card_identity(
             card,
             include_printing=include_printing,
