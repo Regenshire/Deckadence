@@ -181,23 +181,36 @@ window.createDraftReveal = function (stage, sound) {
     fitTitle();
   }
 
-  function possiblePull(card) {
-    const item = document.createElement('div');
-    item.className = 'rc-pull';
-    const value = card.kind === 'value';
-    const tag = document.createElement('strong');
-    tag.textContent = value ? 'Most Valuable' : 'Best Low Rarity';
+  function pullArt(card) {
     const art = document.createElement('div');
     art.className = 'rc-card';
     const image = new Image();
-    image.alt = card.name;
+    image.alt = card.rarity ? card.name + ' (' + card.rarity + ')' : card.name;
     image.onerror = () => { art.textContent = 'Image unavailable'; };
     image.src = '/chaos-card-image-preview/' + encodeURIComponent(card.uuid);
     art.append(image);
     if (card.foilEffect) {
       window.DeckadenceCardEffects.attach(art, {finish:card.foilEffect});
     }
-    item.append(tag, art);
+    return art;
+  }
+
+  function possiblePull(card, front) {
+    const item = document.createElement('div');
+    item.className = 'rc-pull';
+    const value = card.kind === 'value';
+    const tag = document.createElement('strong');
+    tag.textContent = value ? 'Most Valuable' : 'Best Low Rarity';
+    item.append(tag);
+    if (front) {
+      const stack = document.createElement('div');
+      stack.className = 'rc-stack';
+      stack.append(pullArt(card), pullArt(front));
+      item.classList.add('rc-pair');
+      item.append(stack);
+    } else {
+      item.append(pullArt(card));
+    }
     if (value) {
       const price = document.createElement('div');
       price.className = 'rc-price';
@@ -219,7 +232,12 @@ window.createDraftReveal = function (stage, sound) {
       if (!response.ok) return;
       const {cards} = await response.json();
       if (active !== run || run.abort.signal.aborted || !cards?.length) return;
-      highlights.replaceChildren(...cards.map(possiblePull));
+      const value = cards.find(card => card.kind === 'value');
+      const [back, front] = cards.filter(card => card.kind === 'low');
+      const slots = [];
+      if (value) slots.push(possiblePull(value));
+      if (back) slots.push(possiblePull(back, front));
+      highlights.replaceChildren(...slots);
       run.foils = highlights.querySelectorAll('.rc-card.card-effects');
       highlights.hidden = Boolean(active.spin);
       if (!highlights.hidden) fitTitle();

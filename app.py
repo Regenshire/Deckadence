@@ -167,6 +167,7 @@ from settings import (
     CHAOS_PACK_TYPE_OPTIONS,
     CHAOS_DRAFT_EXPORT_FORMAT_OPTIONS,
     CHAOS_DRAFT_MODE_VALUES,
+    CHAOS_PACK_META_SECOND_SLOT_OPTIONS,
     CHAOS_SOUND_PROFILES,
     DEFAULT_CHAOS_SOUND_PROFILE,
     GAME_MODE_OPTIONS,
@@ -3037,6 +3038,8 @@ def update_config_from_form(form_data):
     if submitted_chaos_draft_mode not in CHAOS_DRAFT_MODE_VALUES:
         submitted_chaos_draft_mode = select_defaults["chaos_draft_mode"]
     updated_config["chaos_draft_mode"] = submitted_chaos_draft_mode
+    second_slot = form_data.get("chaos_pack_meta_second_slot", current_config.get("chaos_pack_meta_second_slot"))
+    updated_config["chaos_pack_meta_second_slot"] = second_slot if second_slot in CHAOS_PACK_META_SECOND_SLOT_OPTIONS else "both"
     updated_config["chaos_sound_profile"] = resolve_chaos_sound_profile(
         form_data.get("chaos_sound_profile", current_config.get("chaos_sound_profile"))
     )
@@ -23238,6 +23241,7 @@ def config():
         config=config_values,
         momir_mode=resolved_momir_mode,
         chaos_draft_mode=resolved_chaos_draft_mode,
+        chaos_pack_meta_second_slot_options=CHAOS_PACK_META_SECOND_SLOT_OPTIONS,
         chaos_sound_profiles=CHAOS_SOUND_PROFILES,
         chaos_sound_profile=resolve_chaos_sound_profile(config_values.get("chaos_sound_profile")),
         default_chaos_sound_profile=DEFAULT_CHAOS_SOUND_PROFILE,

@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v='reminder-badge-1') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/spin_logo.css', v='arcane-2') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/card_effects.css', v='catalogue-1') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/draft_tv.css', v='12') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/draft_tv.css', v='13') }}">
 </head>
 <body class="draft-tv-display" data-tv-url="{{ url_for('draft_tv.display') }}" data-sound="{{ '1' if sound_enabled else '0' }}"
       {% if music_available %}data-music-url="{{ url_for('draft_tv.music') }}"{% endif %}>

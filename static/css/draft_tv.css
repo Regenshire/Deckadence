@@ -145,6 +145,12 @@ body.draft-tv-display::before {content:""; position:fixed; inset:0; z-index:-1; 
   box-shadow:0 0 0 1px #ffffff50,0 calc(.5 * var(--vw)) calc(1.4 * var(--vw)) #0009;
 }
 #tvStage .rc-card img {width:100%; height:100%; object-fit:cover}
+/* Keep the cards at the original size. The offset fills the height of the
+   price below Most Valuable, lining up both headings. */
+#tvStage .rc-pull.rc-pair {width:calc(17.4 * var(--vw))}
+#tvStage .rc-stack {position:relative; width:100%; aspect-ratio:5/7; flex:none}
+#tvStage .rc-stack .rc-card {position:absolute; width:84%; top:0; left:0}
+#tvStage .rc-stack .rc-card:last-child {inset:auto 0 0 auto; z-index:1}
 /* Moving reflections for the stationary cards on the draft stage. */
 #tvStage .rc-card[data-card-effect-finish="foil"] .card-effect-rainbow {
   background:repeating-linear-gradient(113deg,

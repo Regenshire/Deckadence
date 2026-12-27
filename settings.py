@@ -155,6 +155,12 @@ CHAOS_DRAFT_MODE_VALUES = {
     "preprint_chaos_draft",
 }
 
+CHAOS_PACK_META_SECOND_SLOT_OPTIONS = {
+    "both": "Both of the Best Uncommon & Common Cards",
+    "single": "The Best Single Card From Uncommon & Common",
+    "none": "None",
+}
+
 CHAOS_SOUND_PROFILES = {
     "crystal_harp": "Crystal Harp",
     "pixelated": "Pixelated",
@@ -398,6 +404,7 @@ DEFAULT_CONFIG = {
     "open_print_in_new_tab": "1",
     "sound_enabled": "1",
     "chaos_sound_profile": DEFAULT_CHAOS_SOUND_PROFILE,
+    "chaos_pack_meta_second_slot": "both",
     "debug_log": "0",
     "tower_pdf_draw_count": "7",
     "chaos_pack_types": "core,default,set,draft,play,collector,collector-special,jumpstart,jumpstart-v2,premium,vip,custom",

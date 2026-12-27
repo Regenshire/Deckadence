@@ -39,7 +39,7 @@ window.createDraftTransition = function (stage, logo) {
     Object.assign(wrapper,center(fold.querySelector(".rc-hero").getBoundingClientRect()));
     fold.style.transformOrigin = wrapper.x*scale+"px "+wrapper.y*scale+"px";
     origins = cards.map((el,i) => {
-      const art = el.querySelector(".rc-card").getBoundingClientRect();
+      const art = el.querySelector(".rc-stack, .rc-card").getBoundingClientRect();
       el.style.transformOrigin = "50% " + (art.y+art.height/2-el.getBoundingClientRect().top) + "px";
       return {...center(art),start:i ? 5 : 58,finish:i ? 471 : 544,lift:i ? -99 : 123};
     });

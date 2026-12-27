@@ -14,7 +14,7 @@
 >
 <link
     rel="stylesheet"
-    href="{{ url_for('static', filename='css/config.css', v='chaos-sounds-1') }}"
+    href="{{ url_for('static', filename='css/config.css', v='chaos-pack-meta-1') }}"
 >
 
 {% endblock %}
@@ -440,6 +440,15 @@
                             name="chaos_replace_basic_lands"
                             {% if config.get("chaos_replace_basic_lands", "0") == "1" %}checked{% endif %}
                         >
+                    </label>
+
+                    <label class="toggle-row" for="chaos_pack_meta_second_slot">
+                        <span>Pack Meta - Second Slot</span>
+                        <select id="chaos_pack_meta_second_slot" name="chaos_pack_meta_second_slot">
+                            {% for value, label in chaos_pack_meta_second_slot_options.items() %}
+                                <option value="{{ value }}" {% if config.get("chaos_pack_meta_second_slot", "both") == value %}selected{% endif %}>{{ label }}</option>
+                            {% endfor %}
+                        </select>
                     </label>
 
                     <label class="toggle-row" for="chaos_draft_export_format">

@@ -949,6 +949,12 @@
   background: rgba(255, 255, 255, 0.036);
 }
 
+label[for="chaos_pack_meta_second_slot"] { flex-wrap: wrap; container-type: inline-size; }
+#chaos_pack_meta_second_slot { max-width: 100%; min-width: 0; }
+@container (max-width: 370px) {
+  #chaos_pack_meta_second_slot { font-size: clamp(11px, 3.75cqw, 13px); padding-inline: 4px; }
+}
+
 .settings-category .metadata-list {
   border-color: rgba(130, 143, 164, 0.18);
   background: rgba(255, 255, 255, 0.018);

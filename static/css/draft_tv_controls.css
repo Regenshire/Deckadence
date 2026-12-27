@@ -52,10 +52,12 @@ html[data-theme] #chaosDraftScreen.draft-tv-layout #tvStage.idle:not([hidden]) +
   #chaosDraftSpinner #tvStage.returning .rc-highlights {background:rgba(8,11,22,var(--scene))}
   #chaosDraftSpinner #tvStage .rc-pull {width:50%; font-size:13px; padding:0 4px; gap:7px}
   #chaosDraftSpinner #tvStage .rc-pull strong {font-size:10px; letter-spacing:.07em}
-  #chaosDraftSpinner #tvStage .rc-card {height:70%; width:auto}
+  #chaosDraftSpinner #tvStage .rc-pull > .rc-card {height:70%; width:auto}
+  #chaosDraftSpinner #tvStage .rc-stack {height:83.33%; width:auto; max-width:100%}
   #chaosDraftSpinner #tvStage .rc-price {font-size:clamp(23px,5cqw,30px)}
   #chaosDraftSpinner #tvStage .rc-highlights:not([hidden]) ~ .rc-caption h2 {font-size:5cqw}
   #chaosDraftSpinner #tvStage .rc-kicker, #chaosDraftSpinner #tvStage .rc-sub {font-size:2cqw}
+  #chaosDraftSpinner #tvStage .rc-sub {gap:.8cqw; letter-spacing:.08em; overflow-wrap:normal}
   #chaosDraftSpinner #tvStage.rolling .rc-caption h2 {font-size:4.4cqw}
 }
 @media (min-width:1101px) {
