@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-theme-scheme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chaos Draft TV · Deckadence</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css', v='reminder-badge-1') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/spin_logo.css', v='arcane-2') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/card_effects.css', v='catalogue-1') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/draft_tv.css', v='12') }}">
+</head>
+<body class="draft-tv-display" data-tv-url="{{ url_for('draft_tv.display') }}" data-sound="{{ '1' if sound_enabled else '0' }}"
+      {% if music_available %}data-music-url="{{ url_for('draft_tv.music') }}"{% endif %}>
+  <section id="tvPair">
+    <img src="{{ url_for('static', filename='img/Logos/deckadence.svg') }}" alt="Deckadence">
+    <h1>Chaos Draft</h1>
+    <p><span id="tvScan" hidden>Scan with your phone or tablet to connect.<br></span>To enter the code, tap the cast icon beside Next Pack.</p>
+    <div class="tv-pair-codes">
+      <img id="tvQr" alt="Scan to connect to this TV" hidden>
+      <strong id="tvCode" aria-live="polite">····</strong>
+    </div>
+    <span>{{ global_qr_access_url }}{{ url_for('play_draft') }}</span>
+  </section>
+  {% include "_draft_tv_stage.html" %}
+  <div id="tvOffline" role="status" hidden>Reconnecting…</div>
+  <button id="tvAudio" type="button" hidden>Enable sound</button>
+  <script src="{{ url_for('static', filename='js/theme_catalog.js', v='eucalyptus-5') }}"></script>
+  <script src="{{ url_for('static', filename='js/spin_logo.js', v='arcane-1') }}"></script>
+  <script src="{{ url_for('static', filename='js/card_effects.js', v='foil-light-1') }}"></script>
+  {% include "_draft_tv_scripts.html" %}
+  <script src="{{ url_for('static', filename='js/draft_tv.js', v='9') }}"></script>
+</body>
+</html>

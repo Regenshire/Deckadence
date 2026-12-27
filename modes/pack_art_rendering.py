@@ -5,7 +5,7 @@ from statistics import median
 import hashlib
 import re
 
-from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFont, ImageOps, ImageColor
+from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps, ImageColor
 
 
 def read_image(data):
@@ -19,6 +19,49 @@ def png_bytes(image):
     output = BytesIO()
     image.save(output, format='PNG')
     return output.getvalue()
+
+
+def isolate_product(data, *, wrapper):
+    """Remove a uniform studio backdrop without keying out matching ink inside the product."""
+    image = read_image(data)
+    if image.getchannel('A').getextrema() != (255, 255):
+        raise ValueError('Expected an opaque product photo.')
+    # Limit the work for large photos. Older WPN shots have a thin grey frame
+    # just outside the white margin, so measure the background just inside it.
+    image.thumbnail((1400, 1400), Image.Resampling.LANCZOS)
+    w, h = image.size
+    if min(w, h) < 100:
+        raise ValueError('Product photo is too small.')
+    inset = max(2, round(min(w, h) * .01))
+    rgb = image.crop((inset, inset, w-inset, h-inset)).convert('RGB')
+    corners = [rgb.getpixel((x, y)) for x in (0, rgb.width-1) for y in (0, rgb.height-1)]
+    background = tuple(round(median(channel)) for channel in zip(*corners))
+    red, green, blue = ImageChops.difference(rgb, Image.new('RGB', rgb.size, background)).split()
+    distance = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+    # Tolerate JPEG noise, but require a continuous clear margin on all four
+    # sides. A busy scene or a cropped product should fall through unchanged.
+    mask = distance.point(lambda v: 255 if v > 28 else 0).filter(ImageFilter.MedianFilter(3))
+    box = mask.getbbox()
+    if not box or min(box[0], box[1], rgb.width-box[2], rgb.height-box[3]) < 1:
+        raise ValueError('Could not distinguish a plain background around the product.')
+    # Only fill pixels reachable from outside. Keep even pure white type and
+    # logos enclosed by the silhouette. Crop first to bound the flood fill.
+    mask = mask.crop(box)
+    if any(0 in axis for axis in mask.getprojection()):
+        raise ValueError('Expected a single product on a plain background.')
+    padded = ImageOps.expand(mask, 1)
+    ImageDraw.floodfill(padded, (0, 0), 128)
+    alpha = padded.point(lambda v: 0 if v == 128 else 255)
+    coverage = alpha.histogram()[255] / (mask.width * mask.height)
+    if coverage < (.80 if wrapper else .40):
+        raise ValueError('The product outline is incomplete.')
+    # The outermost pixel often mixes the wrapper and backdrop in a JPEG.
+    # Inset the matte by one pixel and soften it to avoid a pale fringe.
+    alpha = alpha.filter(ImageFilter.MinFilter(3)).filter(ImageFilter.GaussianBlur(.45))
+    left, top, right, bottom = box
+    product = rgb.crop((left-1, top-1, right+1, bottom+1))
+    product.putalpha(alpha)
+    return png_bytes(product)
 
 
 class PackFaceComposer:

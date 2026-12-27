@@ -86,9 +86,10 @@ def register_catalogue_routes(app, services):
 
     @bp.post("/collection-helper/pdf")
     def helper_pdf():
-        from ui.collection_checklist import build_checklist
-        pdf = build_checklist(body(), services)
-        return services["build_inline_pdf_response"](pdf, "Deckadence Collection Helper.pdf")
+        from ui.collection_checklist import build_checklist, checklist_title
+        data = body()
+        pdf = build_checklist(data, services)
+        return services["build_inline_pdf_response"](pdf, f"Deckadence {checklist_title(data)}.pdf")
 
     @bp.post("/match-printings")
     def match_printings():

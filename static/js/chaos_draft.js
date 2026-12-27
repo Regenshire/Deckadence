@@ -4,7 +4,6 @@ document.addEventListener("DOMContentLoaded", function () {
 });
 
 function initializeChaosDraftPage() {
-  const spinButton = document.getElementById("chaosSpinButton");
   const viewButton = document.getElementById("chaosViewButton");
   const openButton = document.getElementById("chaosOpenButton");
   const savePackButton = document.getElementById("chaosSavePackButton");
@@ -12,10 +11,10 @@ function initializeChaosDraftPage() {
   const nextButton = document.getElementById("chaosNextButton");
   const openRow = document.getElementById("chaosDraftOpenRow");
   const spinnerShell = document.getElementById("chaosDraftSpinner");
-  const spinnerTrack = document.getElementById("chaosDraftSpinnerTrack");
+  const stage = document.getElementById("tvStage");
   const idleCta = document.getElementById("chaosDraftIdleCta");
   const spinCtaButton = document.getElementById("chaosSpinButton");
-  const pointer = document.getElementById("chaosDraftPointer");
+  const layout = document.getElementById("draftLayoutButton");
   const message = document.getElementById("chaosDraftMessage");
   const chaosDraftScreen = document.getElementById("chaosDraftScreen");
 
@@ -102,10 +101,10 @@ function initializeChaosDraftPage() {
   if (
     !spinCtaButton ||
     !spinnerShell ||
-    !spinnerTrack ||
+    !stage ||
     !message ||
     !idleCta ||
-    !pointer ||
+    !layout ||
     !busyOverlay ||
     !busyTitle ||
     !busyText
@@ -127,11 +126,67 @@ function initializeChaosDraftPage() {
   let animationInProgress = false;
   let openInProgress = false;
   let openAbortController = null;
-  let audioContext = null;
-  let rouletteTickCardSpacing = 0;
-  let rouletteNextTickThreshold = null;
-  let rouletteLastTranslateX = 0;
-  let rouletteTickTimer = null;
+  const sounds = window.createDraftTvSounds(soundEnabled, 1, chaosDraftScreen.dataset.soundProfile);
+  const reveal = window.createDraftReveal(stage, sounds);
+  const music = document.getElementById("draftMusicButton");
+  if (music && soundEnabled) {
+    const musicKey = "deckadence.chaosDraft.music";
+    let musicOn = matchMedia("(pointer: fine)").matches;
+    try {
+      const saved = localStorage.getItem(musicKey);
+      if (saved !== null) musicOn = saved === "1";
+    } catch (_) {}
+
+    function showMusicState() {
+      music.setAttribute("aria-pressed", String(musicOn));
+      music.title = musicOn ? "Turn off music on this device" : "Turn on music on this device";
+    }
+
+    async function startMusic() {
+      sounds.enable();
+      sounds.muteMusic(false);
+      if (!await sounds.loop(music.dataset.musicUrl) && musicOn) {
+        musicOn = false;
+        showMusicState();
+        music.title = "Music unavailable. Click to retry";
+      }
+    }
+
+    showMusicState();
+    // Start Web Audio from a user gesture, including a keyboard-activated spin.
+    chaosDraftScreen.addEventListener("click", event => {
+      if (musicOn && !music.contains(event.target)) startMusic();
+    }, {once: true, capture: true});
+    music.addEventListener("click", () => {
+      musicOn = !musicOn;
+      showMusicState();
+      try { localStorage.setItem(musicKey, musicOn ? "1" : "0"); } catch (_) {}
+      if (musicOn) startMusic();
+      else sounds.muteMusic(true);
+    });
+  }
+
+  const layoutKey = "deckadence.chaosDraft.tvLayout";
+
+  function setLayout(tv) {
+    chaosDraftScreen.classList.toggle("draft-tv-layout", tv);
+    layout.setAttribute("aria-pressed", String(tv));
+    layout.title = tv ? "Return to normal layout" : "Use TV layout on this device";
+    reveal.resize();
+  }
+  let tvLayout = false;
+  try { tvLayout = localStorage.getItem(layoutKey) === "1"; } catch (_) {}
+  setLayout(tvLayout);
+  layout.addEventListener("click", () => {
+    tvLayout = !tvLayout;
+    setLayout(tvLayout);
+    try { localStorage.setItem(layoutKey, tvLayout ? "1" : "0"); } catch (_) {}
+  });
+  document.addEventListener("deckadence:draft-idle", event => {
+    if (stage.matches(".idle, .returning")) reveal.identity(event.detail);
+  });
+  reveal.identity(window.draftTV.appearance());
+  stage.hidden = false;
   let currentWinningPack = null;
   let selectedExportAction = "copy";
   let inlinePackViewLoaded = false;
@@ -912,176 +967,6 @@ function initializeChaosDraftPage() {
     }
   }
 
-  function getAudioContext() {
-    if (!soundEnabled) {
-      return null;
-    }
-
-    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContextClass) {
-      return null;
-    }
-
-    if (!audioContext) {
-      audioContext = new AudioContextClass();
-    }
-
-    if (audioContext.state === "suspended") {
-      audioContext.resume().catch(function () {});
-    }
-
-    return audioContext;
-  }
-
-  function playTone(
-    frequency,
-    durationSeconds,
-    type,
-    volume,
-    whenOffsetSeconds,
-  ) {
-    const ctx = getAudioContext();
-    if (!ctx) {
-      return;
-    }
-
-    const oscillator = ctx.createOscillator();
-    const gainNode = ctx.createGain();
-    const startAt = ctx.currentTime + (whenOffsetSeconds || 0);
-
-    oscillator.type = type || "sine";
-    oscillator.frequency.setValueAtTime(frequency, startAt);
-
-    gainNode.gain.setValueAtTime(0.0001, startAt);
-    gainNode.gain.exponentialRampToValueAtTime(
-      Math.max(volume || 0.03, 0.0001),
-      startAt + 0.01,
-    );
-    gainNode.gain.exponentialRampToValueAtTime(
-      0.0001,
-      startAt + durationSeconds,
-    );
-
-    oscillator.connect(gainNode);
-    gainNode.connect(ctx.destination);
-
-    oscillator.start(startAt);
-    oscillator.stop(startAt + durationSeconds + 0.02);
-  }
-
-  function playDecayingTone(
-    frequency,
-    durationSeconds,
-    type,
-    volume,
-    whenOffsetSeconds,
-  ) {
-    const ctx = getAudioContext();
-    if (!ctx) {
-      return;
-    }
-
-    const oscillator = ctx.createOscillator();
-    const gainNode = ctx.createGain();
-    const startAt = ctx.currentTime + (whenOffsetSeconds || 0);
-
-    oscillator.type = type || "sine";
-    oscillator.frequency.setValueAtTime(frequency, startAt);
-
-    gainNode.gain.setValueAtTime(0.0001, startAt);
-    gainNode.gain.exponentialRampToValueAtTime(
-      Math.max(volume || 0.03, 0.0001),
-      startAt + 0.008,
-    );
-    gainNode.gain.exponentialRampToValueAtTime(
-      0.0001,
-      startAt + durationSeconds,
-    );
-
-    oscillator.connect(gainNode);
-    gainNode.connect(ctx.destination);
-
-    oscillator.start(startAt);
-    oscillator.stop(startAt + durationSeconds + 0.03);
-  }
-
-  function playRouletteTick() {
-    //playTone(1150, 0.028, "triangle", 0.010, 0.00);
-    //playTone(820, 0.040, "triangle", 0.006, 0.008);
-    playTone(484, 0.115, "square", 0.012, 0.0);
-    playTone(968, 0.07, "square", 0.0035, 0.0);
-  }
-
-  /*function playMinorWinSound() {
-        //playTone(740, 0.11, "triangle", 0.04, 0.00);
-        playTone(932, 0.12, "triangle", 0.04, 0.07);
-        playTone(1175, 0.18, "triangle", 0.05, 0.14);
-    }*/
-
-  function playMinorWinSound() {
-    // Trumpet-style victory fanfare
-    // Using sawtooth for brass-like tone
-
-    const baseVolume = 0.045;
-
-    // Note sequence (ascending, triumphant)
-    playTone(784, 0.18, "sawtooth", baseVolume, 0.0); // G5
-    playTone(988, 0.18, "sawtooth", baseVolume, 0.14); // B5
-    playTone(1175, 0.22, "sawtooth", baseVolume, 0.28); // D6
-
-    // Final sustained victory note
-    playTone(1568, 0.6, "sawtooth", baseVolume + 0.01, 0.46); // G6
-
-    // Add brightness layer (harmonics)
-    playTone(3136, 0.5, "triangle", 0.012, 0.46);
-  }
-
-  /*function playJackpotSound() {
-        playTone(523, 0.14, "triangle", 0.04, 0.00);
-        playTone(659, 0.14, "triangle", 0.04, 0.08);
-        playTone(784, 0.16, "triangle", 0.045, 0.16);
-        playTone(1047, 0.32, "triangle", 0.055, 0.28);
-    }*/
-
-  function playJackpotSound() {
-    // Epic trumpet-style jackpot fanfare
-    // Bigger rise, longer finish, brighter harmonic layer
-
-    const v = 0.055;
-
-    // Opening fanfare
-    playTone(784, 0.16, "sawtooth", v, 0.0); // G5
-    playTone(988, 0.16, "sawtooth", v, 0.12); // B5
-    playTone(1175, 0.18, "sawtooth", v, 0.24); // D6
-    playTone(1568, 0.22, "sawtooth", v + 0.004, 0.38); // G6
-
-    // Heroic second rise
-    playTone(1175, 0.18, "sawtooth", v, 0.58); // D6
-    playTone(1568, 0.2, "sawtooth", v + 0.004, 0.72); // G6
-    playTone(1976, 0.24, "sawtooth", v + 0.006, 0.88); // B6
-
-    // Final victory hold
-    playTone(2350, 0.95, "sawtooth", v + 0.01, 1.06); // D7
-
-    // Bright brass shimmer
-    playTone(4700, 0.72, "triangle", 0.012, 1.08);
-    playTone(3136, 0.82, "triangle", 0.01, 1.06);
-  }
-
-  function playBadPackSound() {
-    // Classic Price Is Right losing horns: descending "wahh waaahhh"
-
-    const v = 0.045;
-
-    // First horn (shorter)
-    playDecayingTone(370, 0.55, "sawtooth", v, 0.0); // F#4-ish
-    playDecayingTone(740, 0.4, "triangle", 0.01, 0.0); // harmonic layer
-
-    // Second horn (longer, lower, sadder)
-    playDecayingTone(277, 0.95, "sawtooth", v + 0.004, 0.38); // C#4-ish
-    playDecayingTone(554, 0.7, "triangle", 0.01, 0.38); // harmonic
-  }
-
   function isBigWinPack(packInfo) {
     if (!packInfo) {
       return false;
@@ -1117,64 +1002,16 @@ function initializeChaosDraftPage() {
     return badPackSetCodes.has(setCode);
   }
 
-  function stopRouletteTicks() {
-    rouletteTickCardSpacing = 0;
-    rouletteNextTickThreshold = null;
-    rouletteLastTranslateX = 0;
-  }
-
-  function startRouletteTicks(cardSpacing, startTranslateX) {
-    rouletteTickCardSpacing = Math.max(1, Number(cardSpacing) || 0);
-    rouletteLastTranslateX = Number(startTranslateX) || 0;
-
-    if (rouletteTickCardSpacing <= 0) {
-      rouletteNextTickThreshold = null;
-      return;
-    }
-
-    rouletteNextTickThreshold =
-      rouletteLastTranslateX - rouletteTickCardSpacing;
-  }
-
-  function updateRouletteTicks(currentTranslateX) {
-    if (!rouletteTickCardSpacing || rouletteNextTickThreshold === null) {
-      rouletteLastTranslateX = currentTranslateX;
-      return;
-    }
-
-    // Spinner moves left over time, so translateX becomes more negative.
-    // Fire one tick each time we cross another card spacing.
-    while (currentTranslateX <= rouletteNextTickThreshold) {
-      playRouletteTick();
-      rouletteNextTickThreshold -= rouletteTickCardSpacing;
-    }
-
-    rouletteLastTranslateX = currentTranslateX;
-  }
-
-  function playWinningSoundForPack(packInfo) {
+  function winningEffect(packInfo) {
     if (isBadPack(packInfo)) {
-      playBadPackSound(); // you'll define this next
-      return;
+      return "badpack";
     }
 
     if (isBigWinPack(packInfo)) {
-      playJackpotSound();
-    } else {
-      playMinorWinSound();
-    }
-  }
-
-  function getWinningVisualClassForPack(packInfo) {
-    if (isBadPack(packInfo)) {
-      return "chaos-pack-card-winning-badpack";
+      return "jackpot";
     }
 
-    if (isBigWinPack(packInfo)) {
-      return "chaos-pack-card-winning-jackpot";
-    }
-
-    return "chaos-pack-card-winning-normal";
+    return "normal";
   }
 
   document.addEventListener("keydown", function (e) {
@@ -1458,8 +1295,6 @@ function initializeChaosDraftPage() {
     spinCtaButton.disabled = openInProgress;
     idleCta.classList.remove("hidden");
     idleCta.classList.remove("chaos-draft-idle-cta-sinking");
-    spinnerTrack.classList.add("hidden");
-    pointer.classList.add("hidden");
 
     hideOpenRow();
 
@@ -1468,25 +1303,10 @@ function initializeChaosDraftPage() {
     }
   }
 
-  function setButtonsForAnimating() {
-    updateStageSummary(false);
-    spinCtaButton.disabled = true;
-    spinnerTrack.classList.remove("hidden");
-    pointer.classList.remove("hidden");
-
-    hideOpenRow();
-
-    if (nextButton) {
-      nextButton.disabled = true;
-    }
-  }
-
   function setButtonsForComplete() {
     updateStageSummary(true);
     spinCtaButton.disabled = openInProgress;
     idleCta.classList.add("hidden");
-    spinnerTrack.classList.remove("hidden");
-    pointer.classList.remove("hidden");
 
     showOpenRow();
 
@@ -1495,217 +1315,25 @@ function initializeChaosDraftPage() {
     }
   }
 
-  function clearWinningState() {
-    const allCards = spinnerTrack.querySelectorAll(".chaos-pack-card");
-    allCards.forEach(function (card) {
-      card.classList.remove(
-        "chaos-pack-card-winning",
-        "chaos-pack-card-winning-normal",
-        "chaos-pack-card-winning-jackpot",
-        "chaos-pack-card-winning-badpack",
-      );
+  function runSpinAnimation(result) {
+    if (!result.display_packs?.[result.winning_stop_index]) {
+      throw new Error("Chaos Draft spin failed to resolve the winning pack.");
+    }
+    currentWinningPack = result.winning_pack;
+    const state = window.draftTV.spin(result, winningEffect(currentWinningPack));
+    stage.classList.remove("idle");
+    reveal.identity(state);
+    reveal.play(state, true, () => {
+      animationInProgress = false;
+      setButtonsForComplete();
     });
-  }
-
-  function buildRepeatedPackSequence(displayPacks, repeatCount) {
-    const sequence = [];
-
-    for (let repeatIndex = 0; repeatIndex < repeatCount; repeatIndex += 1) {
-      displayPacks.forEach(function (pack, packIndex) {
-        sequence.push({
-          ...pack,
-          base_index: packIndex,
-          repeat_index: repeatIndex,
-        });
-      });
-    }
-
-    return sequence;
-  }
-
-  function renderSpinnerCards(spinResult, repeatCount) {
-    const displayPacks = spinResult.display_packs || [];
-    spinnerTrack.innerHTML = "";
-
-    const repeatedSequence = buildRepeatedPackSequence(
-      displayPacks,
-      repeatCount,
-    );
-
-    repeatedSequence.forEach(function (pack, absoluteIndex) {
-      const packCard = document.createElement("div");
-      packCard.className = "chaos-pack-card";
-      packCard.setAttribute("data-chaos-card-index", String(absoluteIndex));
-      packCard.setAttribute("data-base-index", String(pack.base_index));
-      packCard.setAttribute("data-repeat-index", String(pack.repeat_index));
-
-      packCard.innerHTML = `
-                <div class="chaos-pack-card-image-wrap">
-                    <img src="${pack.image_src}" alt="${pack.display_name}" class="chaos-pack-card-image">
-                </div>
-                <div class="chaos-pack-card-title">${pack.display_name}</div>
-            `;
-
-      spinnerTrack.appendChild(packCard);
-    });
-
-    return repeatedSequence;
-  }
-
-  function getCenteredTranslateForCard(cardElement) {
-    const spinnerWindow = spinnerShell.querySelector(
-      ".chaos-draft-spinner-window",
-    );
-    if (!spinnerWindow || !cardElement) {
-      return 0;
-    }
-
-    const cardCenter = cardElement.offsetLeft + cardElement.offsetWidth / 2;
-    const windowCenter = spinnerWindow.clientWidth / 2;
-
-    return -(cardCenter - windowCenter);
-  }
-
-  function easeOutCubic(t) {
-    return 1 - Math.pow(1 - t, 3);
-  }
-
-  function animateTrackToTarget(finalAbsoluteIndex) {
-    const spinnerWindow = spinnerShell.querySelector(
-      ".chaos-draft-spinner-window",
-    );
-    const allCards = spinnerTrack.querySelectorAll(".chaos-pack-card");
-    const finalCard = spinnerTrack.querySelector(
-      `[data-chaos-card-index="${finalAbsoluteIndex}"]`,
-    );
-
-    if (!spinnerWindow || !allCards.length || !finalCard) {
-      stopRouletteTicks();
-      animationInProgress = false;
-      setButtonsForIdle();
-      return;
-    }
-
-    clearWinningState();
-
-    spinnerTrack.style.transition = "none";
-    spinnerTrack.style.transform = "translateX(0px)";
-
-    const finalTranslate = getCenteredTranslateForCard(finalCard);
-
-    const firstCard = allCards[0];
-    const secondCard = allCards[1];
-    const oneCardTravel = secondCard
-      ? secondCard.offsetLeft - firstCard.offsetLeft
-      : finalCard.offsetWidth + 14;
-
-    const jostleCardWidths = -0.18 + Math.random() * 0.36;
-    const jostleOffsetPx = jostleCardWidths * oneCardTravel;
-    const approachTranslate = finalTranslate + jostleOffsetPx;
-
-    // Keep travel and timing independent of the number of eligible packs.
-    const startTranslate = finalTranslate + 36 * oneCardTravel;
-    spinnerTrack.style.transform = `translateX(${startTranslate}px)`;
-    const durationMs = 4200 + Math.round(Math.random() * 700);
-
-    startRouletteTicks(oneCardTravel, startTranslate);
-
-    let animationStart = null;
-
-    function snapToCenter() {
-      spinnerTrack.style.transition = "transform 180ms ease-out";
-      spinnerTrack.style.transform = `translateX(${finalTranslate}px)`;
-
-      window.setTimeout(function () {
-        const winningVisualClass =
-          getWinningVisualClassForPack(currentWinningPack);
-
-        spinnerTrack.style.transition = "none";
-        finalCard.classList.add("chaos-pack-card-winning");
-        finalCard.classList.add(winningVisualClass);
-        stopRouletteTicks();
-        playWinningSoundForPack(currentWinningPack);
-        animationInProgress = false;
-        setButtonsForComplete();
-      }, 190);
-    }
-
-    function step(timestamp) {
-      if (!animationStart) {
-        animationStart = timestamp;
-      }
-
-      const elapsed = timestamp - animationStart;
-      const progress = Math.min(elapsed / durationMs, 1);
-      const easedProgress = easeOutCubic(progress);
-      const currentTranslate =
-        startTranslate + (approachTranslate - startTranslate) * easedProgress;
-
-      spinnerTrack.style.transform = `translateX(${currentTranslate}px)`;
-      updateRouletteTicks(currentTranslate);
-
-      if (progress < 1) {
-        window.requestAnimationFrame(step);
-        return;
-      }
-
-      spinnerTrack.style.transform = `translateX(${approachTranslate}px)`;
-      snapToCenter();
-    }
-
-    window.requestAnimationFrame(step);
-  }
-
-  function runSpinAnimation(spinResult) {
-    animationInProgress = true;
-
-    const displayPacks = spinResult.display_packs || [];
-    const winningStopIndex = Number(spinResult.winning_stop_index || 0);
-
-    if (!displayPacks.length) {
-      stopRouletteTicks();
-      animationInProgress = false;
-      message.classList.remove("hidden");
-      spinnerShell.classList.add("hidden");
-      message.textContent = "No Chaos Draft packs were available.";
-      setButtonsForIdle();
-      return;
-    }
-
-    // Leave cards on both sides of the viewport, even with one pack left.
-    const winningRepeatIndex = Math.ceil(44 / displayPacks.length);
-    const repeatCount = winningRepeatIndex + 1 + Math.ceil(8 / displayPacks.length);
-    const repeatedSequence = renderSpinnerCards(spinResult, repeatCount);
-
-    message.classList.add("hidden");
-    spinnerShell.classList.remove("hidden");
-
-    currentWinningPack = spinResult.winning_pack || null;
-    const finalAbsoluteIndex =
-      winningRepeatIndex * displayPacks.length + winningStopIndex;
-
-    if (
-      !repeatedSequence.length ||
-      finalAbsoluteIndex < 0 ||
-      finalAbsoluteIndex >= repeatedSequence.length
-    ) {
-      stopRouletteTicks();
-      animationInProgress = false;
-      setButtonsForIdle();
-      message.classList.remove("hidden");
-      message.textContent =
-        "Chaos Draft spin failed to resolve the winning pack.";
-      return;
-    }
-
-    animateTrackToTarget(finalAbsoluteIndex);
   }
 
   function showCampaignEmptyState(state) {
     if (!state || typeof deckadenceMessageCards !== "function") return;
+    stage.hidden = true;
     const exhausted = state === "exhausted";
     animationInProgress = false;
-    stopRouletteTicks();
     setButtonsForIdle();
     spinnerShell.classList.remove("hidden");
     idleCta.classList.add("hidden");
@@ -1732,7 +1360,8 @@ function initializeChaosDraftPage() {
     });
     const selection = document.createElement("div");
     selection.className = "chaos-empty-selection chaos-pack-card-winning";
-    const emptyPointer = pointer.querySelector("img").cloneNode(true);
+    const emptyPointer = new Image();
+    emptyPointer.src = wheelWindow.dataset.pointer;
     emptyPointer.className = "chaos-empty-selection-pointer";
     emptyPointer.alt = "";
     selection.append(emptyPointer, action);
@@ -1746,6 +1375,7 @@ function initializeChaosDraftPage() {
       return;
     }
 
+    sounds.press();
     currentSpinResult = null;
     currentPackSavedToDb = false;
     animationInProgress = true;
@@ -1762,14 +1392,10 @@ function initializeChaosDraftPage() {
     message.classList.add("hidden");
     message.classList.remove("chaos-empty-insert", "chaos-draft-spinner-window");
     spinnerShell.classList.remove("hidden");
-    spinnerTrack.innerHTML = "";
-    spinnerTrack.style.transform = "translateX(0px)";
 
     window.setTimeout(async function () {
       try {
         idleCta.classList.add("hidden");
-        spinnerTrack.classList.remove("hidden");
-        pointer.classList.remove("hidden");
 
         const response = await fetch(chaosSpinUrl, {
           method: "POST",
@@ -1781,7 +1407,11 @@ function initializeChaosDraftPage() {
         const payload = await response.json();
 
         if (!response.ok || !payload.ok) {
-          if (payload.empty_state) { showCampaignEmptyState(payload.empty_state); return; }
+          if (payload.empty_state) {
+            window.draftTV.idle(payload.empty_state);
+            showCampaignEmptyState(payload.empty_state);
+            return;
+          }
           throw new Error(
             payload.message || "Failed to spin Chaos Draft packs.",
           );
@@ -1799,11 +1429,10 @@ function initializeChaosDraftPage() {
 
         runSpinAnimation(currentSpinResult);
       } catch (error) {
-        stopRouletteTicks();
+        reveal.stop();
+        stage.classList.add("idle");
         animationInProgress = false;
         message.classList.remove("hidden");
-        spinnerTrack.classList.add("hidden");
-        pointer.classList.add("hidden");
         idleCta.classList.remove("hidden");
         idleCta.classList.remove("chaos-draft-idle-cta-sinking");
         message.textContent =
@@ -1832,31 +1461,30 @@ function initializeChaosDraftPage() {
         return;
       }
     }
-    stopRouletteTicks();
     hideBusyOverlay();
     currentWinningPack = null;
     currentSpinResult = null;
+    stage.hidden = false;
+    spinCtaButton.disabled = true;
+    idleCta.classList.remove("hidden", "chaos-draft-idle-cta-sinking");
+    message.classList.add("hidden");
+    hideOpenRow();
+    const returning = reveal.toIdle(spinCtaButton.querySelector(".chaos-draft-spin-logo"));
+    window.draftTV.idle();
     currentPackSavedToDb = false;
 
-    try {
-      await fetch("/chaos-draft/next", {
+    await Promise.all([
+      returning,
+      fetch("/chaos-draft/next", {
         method: "POST",
         headers: {
           Accept: "application/json",
         },
-      });
-    } catch (error) {}
-
-    spinnerTrack.innerHTML = "";
-    spinnerTrack.style.transform = "translateX(0px)";
-    idleCta.classList.remove("hidden");
-    spinnerTrack.classList.add("hidden");
-    pointer.classList.add("hidden");
-    message.classList.add("hidden");
+      }).catch(() => {}),
+    ]);
 
     hideInlinePackView();
     closePackZoom();
-    hideOpenRow();
     try {
       await setPackRouletteExpanded(true);
     } finally {
@@ -1956,7 +1584,7 @@ function initializeChaosDraftPage() {
         viewButton.textContent = "Loading...";
         setPackOpenedPresentation(true);
 
-        const packImage = document.querySelector(".chaos-pack-card-winning .chaos-pack-card-image");
+        const packImage = stage.querySelector(".rc-face img");
         const alreadyOpen = inlinePackViewLoaded;
         if (!alreadyOpen) inlineViewGrid.style.visibility = "hidden";
         await loadInlinePackView();
@@ -1966,6 +1594,7 @@ function initializeChaosDraftPage() {
           const openingTop = spinnerShell.closest(".campaign-draft-stage") || inlineViewPanel;
           openingTop.scrollIntoView({ behavior: "instant", block: "start" });
           await animatePackOpening(packImage);
+          reveal.stop();
         }
       } catch (error) {
         window.alert(error.message || "Failed to load pack view.");
@@ -2108,8 +1737,6 @@ function initializeChaosDraftPage() {
   spinnerShell.classList.remove("hidden");
   idleCta.classList.remove("hidden");
   idleCta.classList.remove("chaos-draft-idle-cta-sinking");
-  spinnerTrack.classList.add("hidden");
-  pointer.classList.add("hidden");
   message.classList.add("hidden");
   hideBusyOverlay();
   hideInlinePackView();

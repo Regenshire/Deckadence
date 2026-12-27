@@ -18,7 +18,23 @@ const library=[
  ["sets","layer-group","In sets"],["unavailable","circle-minus","Not available"],
  ["owned","circle-check","Owned"],["proxy","clone","Proxy"],["wish","star","Wish list"]
 ];
-const sorts=[["recent","Recently added"],["name","Name A–Z"],["name-desc","Name Z–A"],["setNumber","Set Code / #"],["qty","Most copies"],["mana","Mana value"],["rarity","Rarity"],["type","Type"]];
+const sorts=[["recent","Recently added"],["name","Name A–Z"],["name-desc","Name Z–A"],["setNumber","Set Code / #"],
+  ["status","Status A–Z"],["status-desc","Status Z–A"],["qty","Most copies"],["qtyAsc","Fewest copies"],
+  ["mana","Mana value"],["rarity","Rarity"],["type","Type"]];
+// The column ID is also its first-click sort key. Keep saved sort preferences valid.
+const columnSorts={
+  name:{asc:"name",desc:"name-desc"},status:{asc:"status",desc:"status-desc"},
+  qty:{asc:"qtyAsc",desc:"qty"},price:{asc:"priceAsc",desc:"price"},total:{asc:"totalAsc",desc:"total"}
+};
+function sortDirection(key){
+  const {asc,desc}=columnSorts[key];
+  return state.sort===asc?"asc":state.sort===desc?"desc":"";
+}
+function nextSort(key){
+  const {asc,desc}=columnSorts[key];
+  return state.sort===asc?desc:state.sort===desc?asc:key;
+}
+const pageSizes=[25,50,100,200,500];
 const state={scope:"all",id:"",q:"",filters:{tags:[]},sort:"recent",group:"none",view:"list",page:0,size:50,
   focus:null,selected:new Map(),showTags:false};
 let rows=[],summary=inv.summary(),lastCheck=null,toastTimer,queryTimer,hoverTimer;
@@ -289,11 +305,11 @@ function openHistory(cmd,id){
   hideHover();
   window.CatalogueHistory.open($("#dc-history"),query,{...options,title,subtitle});
 }
-const priceSort=()=>["price","priceAsc","total"].includes(state.sort);
+const priceSort=()=>sortDirection("price")||sortDirection("total");
 const minimums=[2,20,100];
 let candidates=[],priceTimer,backgroundTimer;
 if(pricing){
-  sorts.push(["price","Price high to low"],["priceAsc","Price low to high"],["total","Total value"]);
+  sorts.push(["price","Price high to low"],["priceAsc","Price low to high"],["total","Total high to low"],["totalAsc","Total low to high"]);
   $("#results").classList.add("priced");
   $("#context").insertAdjacentHTML("afterend",`<div id="valuation" hidden>
     <label title="Preferred price source for this tab">${I("tags")}<select aria-label="Price source" data-select="priceSource">${J(Object.entries(prices.vendors),([id,name])=>option(id,name,prices.source))}</select></label>
@@ -309,10 +325,12 @@ function valueFilters(){
 function priceRows(){
   const min=state.filters.minimum;
   let out=min?candidates.filter(l=>priceFor(l)?.cents>=min*100):candidates;
-  if(!priceSort())return out;
+  const direction=priceSort();
+  if(!direction)return out;
+  const total=sortDirection("total"),sign=direction==="asc"?1:-1;
   const value=l=>{
     const cents=priceFor(l)?.cents;
-    return cents==null?Infinity:cents*(state.sort==="total"?amount(l):1)*(state.sort==="priceAsc"?1:-1);
+    return cents==null?Infinity:cents*(total?amount(l):1)*sign;
   };
   return [...out].sort((a,b)=>value(a)-value(b)||b.order-a.order);
 }
@@ -684,7 +702,7 @@ function drawContext(){
        <label class="sort group-by" title="Group By">${I("layer-group")}<span>Group By</span>
          <select data-select="group" aria-label="Group By">${J(inv.groupOptions,([id,label])=>option(id,label,state.group))}</select>
        </label>
-       <label class="sort">${I("arrow-down-wide-short")}<select data-select="sort" aria-label="Sort results">${J(sorts,([id,label])=>option(id,label,state.sort))}</select></label>
+       <label class="sort">${I(Object.values(columnSorts).some(({asc})=>asc===state.sort)?"arrow-up-wide-short":"arrow-down-wide-short")}<select data-select="sort" aria-label="Sort results">${J(sorts,([id,label])=>option(id,label,state.sort))}</select></label>
      </div>`;
   $("#updates").textContent=n?n+" entries selected":num(rows.length)+" entries in "+selectedName();
 }
@@ -792,10 +810,15 @@ function drawResults(){
   const grid=state.view==="grid", page=pageItems(),n=state.selected.size;
   const selectLabel="Select all matching entries across all pages";
   const box=`<input type="checkbox" data-select-all aria-label="${selectLabel}" title="${selectLabel}">`;
-  const sortable=(k,label)=>`<button class="plain" data-do="sort" data-id="${k}">${label}${state.sort===k?I("arrow-down"):(k==="price"&&state.sort==="priceAsc"||k==="name"&&state.sort==="name-desc")?I("arrow-up"):""}</button>`;
+  const sortable=(key,label)=>{
+    const direction=sortDirection(key);
+    const arrow=direction?I(direction==="asc"?"arrow-up":"arrow-down"):"";
+    const next=nextSort(key)===columnSorts[key].asc?"ascending":"descending";
+    return `<button type="button" class="plain" data-do="sort" data-id="${key}" title="Sort ${label} ${next}">${label}${arrow}</button>`;
+  };
   const selectionCount=n?`<span class="selection-count">${num(n)}<span> selected</span></span>`:"";
   const header=grid?`<div class="gridcheck"><label>${box} Select all</label><label>Zoom <select id="gridZoom" data-select="gridZoom">${$("#cardSizes").innerHTML}</select></label></div>`:
-    `<div class="tr thead">${box}<div class="card-heading">${sortable("name","Card / Set")}${selectionCount}</div><span>Status</span><span class="tagcol">Tags</span>${sortable("qty",state.scope==="upgrades"?"Free":"Qty")}${pricing?`<div class="price-labels">${sortable("price","Each")}${sortable("total","Total")}</div>`:""}</div>`;
+    `<div class="tr thead">${box}<div class="card-heading">${sortable("name","Card / Set")}${selectionCount}</div><span>${sortable("status","Status")}</span><span class="tagcol">Tags</span>${sortable("qty",state.scope==="upgrades"?"Free":"Qty")}${pricing?`<div class="price-labels">${sortable("price","Each")}${sortable("total","Total")}</div>`:""}</div>`;
   const list=J(page,(l,index)=>{
     const p=card(l),name=E(p.card_name),active=l.id===state.focus;
     const select=`<input type="checkbox" data-lot="${l.id}" aria-label="Select ${name}" ${state.selected.has(l.id)?"checked":""}>`;
@@ -837,7 +860,7 @@ function drawResults(){
   }
   const a=state.page*state.size,max=Math.max(1,Math.ceil(rows.length/state.size));
   $("#pager").innerHTML=`<span>${num(rows.length?a+1:0)}–${num(a+page.length)} of ${num(rows.length)}</span>
-     <select data-select="size" aria-label="Entries per page">${J([25,50,100],n=>option(n,n+" / page",state.size))}</select>
+     <select data-select="size" aria-label="Entries per page">${J(pageSizes,n=>option(n,n+" / page",state.size))}</select>
      <div>${tiny("page","First page","angles-left",0)}${tiny("page","Previous page","chevron-left",state.page-1)}
      <form id="pageForm"><input aria-label="Page number" type="number" value="${state.page+1}" min="1" max="${max}"> / ${max}</form>
      ${tiny("page","Next page","chevron-right",state.page+1)}${tiny("page","Last page","angles-right",max-1)}</div>`;
@@ -849,7 +872,7 @@ function refresh({start=false,changed=false,keep=false,quantitiesOnly=false}={})
   if(start){state.page=0;lastCheck=null;$("#scroll").scrollTop=0;}
   // Keep the row controls mounted during repeated clicks unless counts can
   // change membership or sort order. Avoid sorting the entire catalogue per tap.
-  const stable=quantitiesOnly&&state.sort!=="total"&&state.sort!=="qty"&&!state.filters.duplicates&&state.scope!=="upgrades";
+  const stable=quantitiesOnly&&!sortDirection("total")&&!sortDirection("qty")&&!state.filters.duplicates&&state.scope!=="upgrades";
   candidates=stable?candidates.map(l=>lots.get(l.id)):inv.results(priceSort()?{...state,sort:"recent"}:state);
   rows=orderedRows();
   if(changed)for(const id of state.selected.keys())if(!lots.has(id))state.selected.delete(id);
@@ -933,11 +956,14 @@ function dialog(mode,title,body,save){
   if(!modal.open)modal.showModal();
   modal.scrollTop=0;
 }
+const pageSizeKey="deckadence.catalogue.pageSize";
 const groupKey="deckadence.catalogue.group";
 const sortKey="deckadence.catalogue.sort",locationKey="deckadence.catalogue.location";
 function restoreBrowsing(){
   // Resolve saved folders only after the inventory and available sorts are known.
   try{
+    const size=Number(localStorage.getItem(pageSizeKey));
+    if(pageSizes.includes(size))state.size=size;
     const sort=localStorage.getItem(sortKey);
     if(sorts.some(([key])=>key===sort))state.sort=sort;
     const group=localStorage.getItem(groupKey);
@@ -1496,7 +1522,7 @@ async function run(cmd,id,button){
       $("#scroll").scrollTop=0;drawResults();
       if(pageItems()[0]?.id!==state.focus)root.querySelector("[data-key].active")?.scrollIntoView({block:"nearest"});
       break;
-    case "sort":setSort(id==="price"&&state.sort==="price"?"priceAsc":id==="name"&&state.sort==="name"?"name-desc":id);break;
+    case "sort":setSort(nextSort(id));break;
     case "select":hideHover();select(id);break;
     case "page":go(+id);break;
     case "flip":await flipEntry(lots.get(id));break;
@@ -1645,7 +1671,11 @@ root.addEventListener("change",ev=>{
     refresh({start:true});
   }
   if(k==="sort")setSort(s.value);
-  if(k==="size"){state.size=+s.value;refresh({start:true});}
+  if(k==="size" && pageSizes.includes(+s.value)){
+    state.size=+s.value;
+    try{localStorage.setItem(pageSizeKey,String(state.size));}catch{}
+    refresh({start:true});
+  }
 });
 q.addEventListener("input",()=>{
   clearTimeout(queryTimer);

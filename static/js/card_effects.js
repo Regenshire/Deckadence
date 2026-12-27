@@ -227,13 +227,18 @@
     surface.style.setProperty("--card-rx", `${-y * 9 * motionScale}deg`);
     surface.style.setProperty("--card-ry", `${x * 12 * motionScale}deg`);
     surface.style.setProperty("--card-scale", 1 + light * .025 * motionScale);
+    setLight(surface, x, y, light);
+    lightGloss(surface, state);
+  }
+
+  // A stationary display can move the light without moving the card.
+  function setLight(surface, x, y, light) {
     surface.style.setProperty("--card-mx", `${50 + x * 45}%`);
     surface.style.setProperty("--card-my", `${50 + y * 40}%`);
     surface.style.setProperty("--card-shift", `${50 - x * 38}%`);
     surface.style.setProperty("--card-light", light.toFixed(3));
     // The embossed ripple does not slide across the printing. Only its light changes.
     surface.style.setProperty("--card-hue", `${x * 65 + y * 40}deg`);
-    lightGloss(surface, state);
   }
 
   function reset(state) {
@@ -421,7 +426,7 @@
       }
     }
   }
-  window.DeckadenceCardEffects = {attach, enhance, watch:start, track, applyMetadata, copyToZoom, flip, reset:resetAll, setSpotFoil, setGloss, setPrintedEffects, setArtEdit, setInteractive};
+  window.DeckadenceCardEffects = {attach, enhance, watch:start, track, applyMetadata, copyToZoom, flip, reset:resetAll, setSpotFoil, setGloss, setPrintedEffects, setArtEdit, setInteractive, setLight};
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => start(), {once:true});
   else start();
 })();

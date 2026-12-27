@@ -20,7 +20,7 @@ When **Auto** recognizes only the name and cannot distinguish the printing, it k
 
 1. Open [Card Catalogue on the computer](http://127.0.0.1:5050/card-catalogue) and select **Phone**. You can also switch from the webcam with **Phone** in the scan window. Leave that tab open. The selected binder, tags and batch stay on the computer.
 2. Connect the phone to the same private network. **Live camera** is selected by default. For individual photos, choose **Take photos** on the desktop. Each mode has its own address. Scan the current QR code, or open the displayed address on the phone and enter the eight digits. You can also open **Card Catalogue → Scan cards** on the phone through the normal IP address. For live mode, use the secure link.
-3. For live scanning tap **Start camera** and allow video. The scanner requests the rear camera, without audio. **Camera** switches lenses. Tap the resolution to adjust quality and supported focus controls. The phone guide starts at full height, or the largest size that fits the width of the preview. To align a phone on a stand, tap the crop icon, adjust **Frame size**, drag the guide to any edge and tap **Done**. The zoom buttons change magnification. Hold a card still or use **Scan card**. Clear the view before presenting another copy. Turn **Auto** off to use only the shutter.
+3. For live scanning tap **Start camera** and allow video. The scanner requests the rear camera, without audio. **Camera** switches lenses. Tap the resolution to adjust quality and supported focus controls. The phone guide starts at full height, or the largest size that fits the width of the preview. To align a phone on a stand, tap the crop icon, adjust **Frame size**, drag the guide to any edge and tap **Done**. The zoom buttons change magnification. Hold a card still or use **Scan card**. Enable **Multiple Cards in a Row** in the computer’s scan settings to slide cards through the guide without clearing it. Turn **Auto** off to use only the shutter.
 4. The latest result, the finish and the batch count appear on the phone. **Change card** searches the computer's library by name, set or number. **Undo last** removes the latest phone capture. For earlier cards, quantity or destination, use the desktop. Opening the desktop editor or batch summary pauses phone capture.
 5. On the computer, choose **Add** to save the ready cards. Unidentified cards stay in the scanner for correction.
 
@@ -52,7 +52,8 @@ Return to the pairing screen and open the live QR code. The generated certificat
 
 1. **Auto scan** starts as soon as video is available. Hold one card still in the guide, even if it was there when the scanner opened. You can leave the desk as it is. **Scanner status** shows when the scanner sees movement, reads a card, captures a match or needs a closer look.
 2. Press **Scan card** or Space to take a photo immediately. This works with Auto scan on or off. The photo appears in Last capture while identification runs. If the name is unknown, use **Change card**.
-3. Remove the card before presenting the next copy. For identical copies, leave a gap until the previous card has cleared or adjust quantity. **Undo last** removes a capture. Turn Auto scan off for a manual-only session. Closing the scanner releases the webcam.
+3. For a stack, enable **Settings → Multiple Cards in a Row** and leave **Auto scan** on. Slide the next card over the previous one and pause briefly until **Scanned** appears. This setting is saved in the computer’s browser and applies to both the webcam and the paired live phone camera in Single card mode.
+4. For identical copies, slide one across the other so the camera can see both during the change. If the swap is too fast to see, press **Scan card** or adjust the quantity. With this setting off, clear the guide between identical copies. **Undo last** removes a capture. Turn Auto scan off for a manual-only session. Closing the scanner releases the webcam.
 
 ## Camera controls
 
@@ -109,7 +110,19 @@ Select **Mana Pool** or **Card Kingdom** in the history window to see that sourc
 
 In **Card Catalogue → Filters → Treatment**, select one or more treatments. A card can match any selected treatment. To find only foil copies of showcase cards, select **Showcase** under Treatment and **Foil** under Finish. A special treatment such as **Surge Foil** uses the foil finish of that specific printing.
 
-Open **Collection Helper**, choose your set codes and select **Treatment** to check a collection for the same styles. Leave it at **Any** to see all treatments. Choose **Run** to check your copies, then **Print to PDF** to download a checklist on Letter or A4 paper.
+Open **Collection Helper**, choose your set codes and select **Treatment** to check a collection for the same styles. Leave it at **Any** to see all treatments. Set **Number of Card Copies** to your goal for each printing, then choose **Run**. If you want four copies and have three, **Need** is one.
+
+### Print or export missing cards
+
+All three options use the full result across pages. The arrow beside **Print to PDF** sets the paper size (Letter or A4) and sort order for both PDFs.
+
+- **Print to PDF** downloads the full checklist with **Have**, **Need**, unit prices and estimated cost.
+- **I am Looking For** downloads a shop checklist with set codes, collector numbers, card names, rarity, finish and **Need**. It leaves out prices, price filters, estimated cost, binder details, copies owned and the copy target.
+- **Export** opens a preview in the current results order. Choose a store, then **Copy list** or **Save .txt**. Open the store from the preview and paste the list. Deckadence sends nothing to the store automatically.
+
+[Card Kingdom Deck Builder](https://www.cardkingdom.com/builder) takes quantities and card names. The export adds up the copies needed across printings with the same name. Choose editions and finishes on Card Kingdom.
+
+[Mana Pool Mass Entry](https://manapool.com/add-deck) accepts the set code and collector number, as in `2 Plains [M20] 261 *F*`. The finish markers `*F*` and `*E*` request foil and etched foil. Check the results before buying because Mana Pool can substitute another finish.
 
 The scanner prefers the ordinary collector number when a dagger variant of the same card exists. Use **Printings** to choose the † variant yourself. Collection Helper skips dagger variants unless you select **Include Dagger Variants (†)**.
 
@@ -139,6 +152,10 @@ Open **Settings → Card Database → Scanner database** on the computer running
 - **Update scanner database** starts the same work on demand. You can include older missing images for this run. **Stop update** keeps completed work. Select the older images option again to continue a historical download.
 - **Rebuild index** refreshes printing details, re-renders titles and reindexes cached artwork offline. It retains downloaded references and saved corrections.
 - **Learn from cards I correct** is on by default. When a batch is added, a changed identification can teach the local reader to recognize similar artwork. Each saved correction contains a printing ID, the encoder version and a 512-byte numerical description. Corrections stay on this computer. Turning learning off stops saving and using them. **Forget corrections** deletes them.
+
+Scanner updates use the same Scryfall image quality and **Cached Images** storage as the card viewer. When a download is needed, Deckadence saves the original front image once for viewing, printing and recognition. A usable cached image at another quality is enough for recognition. Updates skip artwork that the scanner already recognizes.
+
+On the first catalogue import, Deckadence matches the printing UUIDs supplied by MTGJSON to the artwork references bundled with the installation. Those IDs are shared across installations. An empty image cache does not trigger a full download. The automatic update checks only missing artwork for recent releases, and the bundled model stays intact.
 
 Scryfall receives requests for public reference images. Recognition runs on this computer. Camera photos and corrections are never sent to Scryfall. Shared artwork can appear on several printings, so check the set and collector number when they matter.
 

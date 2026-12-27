@@ -1,0 +1,36 @@
+<link rel="stylesheet" href="{{ url_for('static', filename='css/draft_tv_controls.css', v='8') }}">
+<dialog id="draftTvDialog" aria-labelledby="draftTvTitle" data-url="{{ url_for('draft_tv.display') }}">
+  <header>
+    <i class="fa-brands fa-chromecast" aria-hidden="true"></i>
+    <h2 id="draftTvTitle">Broadcast to TV</h2>
+    <button type="button" class="campaign-icon-button" data-close aria-label="Close"><i class="fa-solid fa-xmark"></i></button>
+  </header>
+  <div data-pair>
+    <h3>Fire TV or smart TV</h3>
+    <p>On the same Wi-Fi, open this address in Silk or your TV browser.</p>
+    <code>{{ global_qr_access_url }}{{ url_for('draft_tv.display') }}</code>
+    <p>Already in Deckadence on the TV? Choose <strong>Play → TV Display</strong>. Scan the QR code on the TV or enter the four digits below.</p>
+    <form>
+      <label for="draftTvCode">Code shown on TV</label>
+      <div class="draft-tv-entry">
+        <input id="draftTvCode" inputmode="numeric" autocomplete="off" required
+               pattern="[0-9]{4}" maxlength="4" placeholder="0000" aria-describedby="draftTvError">
+        <button type="submit" class="action-button">Connect</button>
+      </div>
+    </form>
+    <p>TV still showing a draft? Press Select on the TV remote or click the screen, then choose <strong>Disconnect &amp; show code</strong>.</p>
+    <div class="draft-tv-local">
+      <div><h3>This computer</h3><p>For a second monitor or projector.</p></div>
+      <button type="button" class="action-button secondary-button" data-open>Open TV Display <i class="fa-solid fa-arrow-up-right-from-square"></i></button>
+    </div>
+  </div>
+  <div data-live hidden>
+    <h3 data-status aria-live="polite"></h3>
+    <p data-already-connected hidden>This browser already has a broadcast. To switch TVs, stop the broadcast and scan the new TV’s QR code again.</p>
+    <p>The TV shows the current player, spin and selected pack. If you close this tab, reopen Chaos Draft in this browser to reconnect.</p>
+    <button type="button" class="action-button secondary-button" data-stop>Stop broadcast</button>
+  </div>
+  <p id="draftTvError" role="alert"></p>
+</dialog>
+{% include "_draft_tv_scripts.html" %}
+<script src="{{ url_for('static', filename='js/draft_tv_controller.js', v='7') }}"></script>

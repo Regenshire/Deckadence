@@ -38,15 +38,6 @@
   try { rotationPaused = localStorage.getItem("deckadence.home.rotationPaused") === "true"; } catch (_) {}
   try { motionEnabled = localStorage.getItem("deckadence.home.motion") !== "off"; } catch (_) {}
   motion.checked = motionEnabled;
-  const descriptions = [
-    "A carousel of boosters selects a pack and opens it into three cards.",
-    "A land is discarded and a creature is revealed.",
-    "Three custom cards spread into a fan.",
-    "Generated deck artwork spins under a pointer and settles on a deck.",
-    "A booster opens and reveals four different cards.",
-    "Distinct Second Darkness alternate cards form a deck in overlapping columns.",
-    "Demonic Tutor moves from a two-row pack to your picks on the right. A second pack arrives with one fewer card; Cunning Rhetoric is picked, then the remaining cards dim."
-  ];
   const tabs = [...root.querySelectorAll("[data-feature]")].map((link, i) => {
     const data = { title: link.textContent.trim(), href: link.href, ...link.dataset };
     const button = document.createElement("button");
@@ -61,6 +52,21 @@
   });
   motion.closest("label").hidden = false;
   rotation.closest(".home-carousel-controls").hidden = false;
+  root.querySelector(".home-feature-tabs").addEventListener("keydown", (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const index = Number(event.target.dataset.feature);
+    if (!Number.isInteger(index)) return;
+    const next = {
+      ArrowLeft: (index + tabs.length - 1) % tabs.length,
+      ArrowRight: (index + 1) % tabs.length,
+      Home: 0,
+      End: tabs.length - 1
+    }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    selectFeature(next);
+    tabs[next].button.focus();
+  });
 
   function scheduleRotation() {
     clearTimeout(rotationTimer);
@@ -127,12 +133,12 @@
     byId("homeFeatureDescription").textContent = item.description;
     byId("homeFeatureLink").textContent = item.actionLabel;
     byId("homeFeatureLink").href = item.href;
-    root.querySelector(".showcase-scene").setAttribute("aria-label", descriptions[index]);
+    root.querySelector(".showcase-scene").setAttribute("aria-label", item.artLabel);
     byId("homeMotionStatus").textContent = "";
     try {
       await loadAssets();
       if (selection !== selectionVersion || root.hidden) return;
-      await animate(play);
+      await animate(item.scene, play);
     } catch (_) {
       if (selection !== selectionVersion) return;
       root.querySelector(".showcase-scene").replaceChildren();
@@ -334,11 +340,48 @@
     </div>`;
   }
 
-  function scene() {
-    switch (feature) {
-      case 0:
-      case 4: {
-        const draft = feature === 0;
+  function catalogueScene() {
+    const cards = ['Counterspell', 'Serra Angel', 'Llanowar Elves', 'Sol Ring', 'Lightning Bolt', 'Dark Ritual'];
+    const scanned = 'Sol Ring';
+    const image = name => `<img src="${assets.magic[name]}" alt="" draggable="false">`;
+    const icon = name => `<i class="fa-solid fa-${name}" aria-hidden="true"></i>`;
+    return `<div class="showcase-stage showcase-scanner">
+      <div class="showcase-phone"><div class="showcase-phone-screen">
+        <div class="showcase-phone-head">${icon('camera')} Card Scanner</div>
+        <div class="showcase-camera-view">
+          <div class="showcase-focus">${image(scanned)}<i></i><i></i><i></i><i></i><span class="showcase-scanline"></span></div>
+        </div>
+        <div class="showcase-phone-foot">${icon('circle-check')}<div><strong>${scanned}</strong><small>Identified</small></div></div>
+      </div></div>
+      <svg class="showcase-into-binder" viewBox="0 0 100 60" aria-hidden="true">
+        <path d="M3 35 Q44 3 89 35" stroke="currentColor" stroke-width="3.1" stroke-linecap="round" stroke-dasharray="3 8" fill="none"/>
+        <path d="M77 17L92 37 67 41" stroke="currentColor" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+      </svg>
+      <div class="showcase-book">
+        ${[12, 48, 84].map(top => `<span class="showcase-ring" style="top:${top}%"></span>`).join('')}
+        ${['#6facff', '#63d7a5', '#fcc76a', '#ef8087'].map((c, i) =>
+          `<span class="showcase-separator" style="top:${10 + 21 * i}%;--tab:${c}"></span>`).join('')}
+        <div class="showcase-sheet">${cards.map(name =>
+          `<div class="showcase-pocket ${name === scanned ? 'filled' : ''}">${image(name)}
+            ${name === scanned ? '<span class="showcase-done">' + icon('check') + '</span>' : ''}
+          </div>`).join('')}</div>
+      </div>
+      <img src="${assets.magic[scanned]}" class="showcase-flying" alt="">
+    </div>`;
+  }
+
+  function scene(kind) {
+    switch (kind) {
+      case 'catalogue.index':
+        return catalogueScene();
+      case 'commander.index':
+        // Bundled snapshots of sample Deckadence reports keep Home independent of saved decks and scoring.
+        return '<div class="showcase-stage showcase-reports">' + assets.commanderReports.map(report =>
+          `<img class="showcase-report" src="${report.src}" alt="${attribute(report.name)}" draggable="false">`
+        ).join('') + '</div>';
+      case 'play_draft':
+      case 'pack_simulator': {
+        const draft = kind === 'play_draft';
         const packs = draft
           ? '<div class="showcase-draft-track">' + Array.from({ length: 45 }, (_, index) => {
               const i = index - 8;
@@ -359,14 +402,14 @@
           `showcase-reveal ${draft ? 'showcase-draft-reveal' : ''} ${draft && i === 1 ? 'showcase-front-card' : ''}`
         )).join('');
       }
-      case 1:
+      case 'play_momir':
         return card('Forest', 'showcase-land', 'transform:translateX(-55px) rotate(-8deg)')
           + card('Primeval Titan', 'showcase-creature', 'transform:translateX(65px) rotateY(90deg);opacity:0');
-      case 2:
+      case 'sets':
         return assets.custom.map((src, i) => `<img src="${src}" decoding="async" width="160" height="224"
           class="showcase-custom" alt="Custom card ${i + 1}"
           style="transform:translate(${(i - 1) * 20}px,${i * 7}px) rotate(${(i - 1) * 8}deg)">`).join('');
-      case 3:
+      case 'deck_roulette':
         return `<div class="showcase-roulette-window">
           <img class="showcase-roulette-pointer" src="${assets.roulettePointer}" alt="">
           <div class="showcase-roulette-track">${Array.from({ length: 20 }, (_, i) => {
@@ -374,7 +417,7 @@
             return `<div class="showcase-roulette-item"><img class="showcase-deck-cover"
               src="${deck.src}" alt="${attribute(deck.name)}" decoding="async"></div>`;
           }).join('')}</div></div><div class="showcase-roulette-result">Let the wheel decide.</div>`;
-      case 5: {
+      case 'deckbuilder_index': {
         const labels = ['Cmdr', '1', '2', '3', '4', '5', '6+', 'Lands'];
         return `<div class="showcase-deck-layout">${labels.map((label, col) => `
           <div class="showcase-deck-column"><span>${label}</span>${assets.builderColumns[col].map((item, row) => `
@@ -382,7 +425,7 @@
               decoding="async" style="--row:${row}">`).join('')}
           </div>`).join('')}</div>`;
       }
-      case 6: {
+      case 'draft_testing_setup': {
         const packs = [
           [...assets.builderColumns[2], ...assets.builderColumns[1], ...assets.builderColumns[3], ...assets.builderColumns[4], assets.builderColumns[5][0]].slice(0, 14),
           [...assets.builderColumns[5], ...assets.builderColumns[6], ...assets.builderColumns[4], ...assets.builderColumns[3], ...assets.builderColumns[7]].slice(0, 13)
@@ -398,22 +441,59 @@
     }
   }
 
-  async function animate(play = true) {
+  function animateScan(stage, move) {
+    const find = selector => stage.querySelector(selector);
+    const pocket = find('.showcase-pocket.filled');
+    pocket.classList.remove('filled');
+    const card = pocket.querySelector('img');
+    const fly = find('.showcase-flying');
+    const start = fly.getBoundingClientRect();
+    const end = card.getBoundingClientRect();
+    const x = end.left + end.width / 2 - start.left - start.width / 2;
+    const y = end.top + end.height / 2 - start.top - start.height / 2;
+    const landing = `translate(${x}px,${y}px) rotate(4deg) scale(${card.offsetWidth / start.width})`;
+    move(find('.showcase-scanline'), [
+      { top: '1%', opacity: 0 }, { top: '5%', opacity: 1, offset: .08 },
+      { top: '95%', opacity: 1, offset: .92 }, { top: '99%', opacity: 0 }
+    ], 125, 910, 'linear');
+    move(find('.showcase-phone-foot'), [{ opacity: 0, transform: 'translateY(8%)' }, { opacity: 1, transform: 'none' }], 900, 290);
+    move(find('.showcase-into-binder'), [{ opacity: .2 }, { opacity: 1 }], 1030, 320);
+    move(fly, [
+      { opacity: 0, transform: 'rotate(-6deg)' },
+      { opacity: 1, transform: 'translate(20%,-12%) rotate(-4deg)', offset: .16 },
+      { opacity: 1, transform: `translate(${x * .57}px,-18%) rotate(7deg) scale(1.04)`, offset: .52 },
+      { opacity: 1, transform: landing, offset: .965 },
+      { opacity: 0, transform: landing }
+    ], 1220, 940, 'cubic-bezier(.37,0,.28,1)');
+    move(card, [{ opacity: 0 }, { opacity: 1 }], 2100, 50);
+    move(find('.showcase-done'), [
+      { opacity: 0, transform: 'scale(.2)' }, { opacity: 1, transform: 'scale(1.16)' }, { opacity: 1, transform: 'none' }
+    ], 2150, 310).then(() => pocket.classList.add('filled'));
+  }
+
+  async function animate(kind, play = true) {
     stop();
     const token = version;
     const sceneEl = root.querySelector('.showcase-scene');
-    sceneEl.classList.toggle('showcase-momir', feature === 1);
-    root.querySelector('.home-showcase-panel').classList.toggle('showcase-wide-draft', feature === 0);
-    sceneEl.innerHTML = scene();
+    sceneEl.classList.toggle('showcase-momir', kind === 'play_momir');
+    root.querySelector('.home-showcase-panel').classList.toggle('showcase-wide-draft', kind === 'play_draft');
+    sceneEl.innerHTML = scene(kind);
+    const stage = sceneEl.querySelector('.showcase-stage');
+    if (stage) stage.style.visibility = 'hidden';
     // Decode only this pane's thumbnails. Other panes make no image requests;
     // repeated reel frames share URLs and the browser's decoded image cache.
     await Promise.all([...sceneEl.querySelectorAll('img')].map(img => img.decode().catch(() => {})));
     if (token !== version) return;
     const active = play && motionEnabled && !reduced.matches && !document.hidden && visible;
+    if (stage) {
+      stage.style.visibility = '';
+      if (!active) return;
+    }
     const finished = [];
     function move(element, frames, delay = 0, duration = 650, easing = 'cubic-bezier(.2,.7,.25,1)', iterations = 1) {
       const animation = element.animate(frames, {
-        duration: active ? duration : 0, delay: active ? delay : 0, easing, iterations: active ? iterations : 1, fill: 'forwards'
+        duration: active ? duration : 0, delay: active ? delay : 0, easing, iterations: active ? iterations : 1,
+        fill: stage ? 'both' : 'forwards'
       });
       animations.push(animation);
       pauseOffscreen();
@@ -421,7 +501,8 @@
         if (token !== version) return;
         // Keep the final appearance as ordinary styles, then release the
         // animation's composited layer instead of retaining fill-forwards.
-        Object.assign(element.style, frames[frames.length - 1]);
+        // Staged illustrations already have their responsive final poses in CSS.
+        if (!stage) Object.assign(element.style, frames[frames.length - 1]);
         animation.cancel();
         animations = animations.filter((item) => item !== animation);
       }).catch(() => {});
@@ -429,8 +510,15 @@
       return done;
     }
 
-    if (feature === 0 || feature === 4) {
-      const draft = feature === 0;
+    if (kind === 'catalogue.index') animateScan(stage, move);
+    if (kind === 'commander.index') {
+      stage.querySelectorAll('.showcase-report').forEach((report, i) => move(report, [
+        { transform: 'translateY(12%) scale(.88)', opacity: .12 },
+        { transform: getComputedStyle(report).transform, opacity: 1 }
+      ], i === 1 ? 0 : 125, 680));
+    }
+    if (kind === 'play_draft' || kind === 'pack_simulator') {
+      const draft = kind === 'play_draft';
       const lead = draft ? 2800 : 0;
       const cards = [...sceneEl.querySelectorAll('.showcase-reveal')];
       if (!draft) {
@@ -483,7 +571,7 @@
         { opacity: 1, transform: `translate(${(i - (cards.length - 1) / 2) * spacing}px,${draft ? (i === 1 ? 0 : 10) : i * 8}px) rotate(${draft ? (i - 1) * 7 : 0}deg)` }
       ], lead + (draft ? 500 + i * 70 : 1160 + i * 340), draft ? 420 : 650));
     }
-    if (feature === 1) {
+    if (kind === 'play_momir') {
       const cardWidth = sceneEl.querySelector('.showcase-land').offsetWidth;
       const shift = Math.min(115, Math.max(0, (sceneEl.clientWidth - cardWidth) / 2 - 16));
       const narrow = sceneEl.clientWidth < 390;
@@ -501,7 +589,7 @@
         { opacity: 1, transform: `translateX(${shift}px) rotateY(0deg)` }
       ], 650, 750);
     }
-    if (feature === 2) {
+    if (kind === 'sets') {
       const cardWidth = sceneEl.querySelector('.showcase-custom').offsetWidth;
       const spacing = Math.min(168, Math.max(0, (sceneEl.clientWidth - cardWidth - 20) / 2));
       sceneEl.querySelectorAll('.showcase-custom').forEach((element, i) => move(element, [
@@ -509,7 +597,7 @@
         { transform: `translate(${(i - 1) * spacing}px,0) rotate(0)` }
       ], i * 140, 850));
     }
-    if (feature === 3) {
+    if (kind === 'deck_roulette') {
       const track = sceneEl.querySelector('.showcase-roulette-track');
       const winnerIndex = 15;
       const winner = track.children[winnerIndex];
@@ -528,13 +616,13 @@
       winner.classList.add('is-winner');
       sceneEl.querySelector('.showcase-roulette-result').textContent = assets.decks[winnerIndex % assets.decks.length].name;
     }
-    if (feature === 5) {
+    if (kind === 'deckbuilder_index') {
       sceneEl.querySelectorAll('.showcase-build').forEach((element, i) => move(element, [
         { transform: 'translate(35px,65px) rotate(7deg)', opacity: 0 },
         { transform: 'translate(0,0) rotate(0)', opacity: 1 }
       ], i * 45, 700));
     }
-    if (feature === 6) {
+    if (kind === 'draft_testing_setup') {
       const cards = [...sceneEl.querySelectorAll('.showcase-test-card')];
       const poolLeft = sceneEl.clientWidth * .76;
       const gap = sceneEl.clientWidth < 420 ? 5 : 10;
@@ -585,7 +673,7 @@
       });
     }
     await Promise.all(finished);
-    if (token === version && feature === 4) {
+    if (token === version && kind === 'pack_simulator') {
       // The simulator ends in a flat row. No transformed layers are needed
       // once its cards have landed (notably for Firefox repaint stability).
       const cards = [...sceneEl.querySelectorAll('.showcase-reveal')];

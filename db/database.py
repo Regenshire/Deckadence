@@ -170,6 +170,34 @@ def ensure_column_exists(cursor, table_name, column_name, column_definition):
             f"ALTER TABLE {table_name} ADD COLUMN {column_name} {column_definition}"
         )
 
+
+def ensure_card_price_schema(cursor):
+    """Keep existing TCGplayer columns compatible with search and scanner queries."""
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS card_prices (
+            card_uuid TEXT PRIMARY KEY,
+            tcgplayer_normal_price REAL,
+            tcgplayer_foil_price REAL,
+            tcgplayer_etched_price REAL,
+            currency TEXT,
+            price_date TEXT,
+            updated_at_utc TEXT
+        )
+        """
+    )
+
+    cursor.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_card_prices_uuid
+        ON card_prices (card_uuid)
+        """
+    )
+    for provider in ("manapool", "cardkingdom"):
+        for finish in ("normal", "foil", "etched"):
+            ensure_column_exists(cursor, "card_prices", f"{provider}_{finish}_price", "REAL")
+
+
 def normalize_search_text_for_sql(value):
     normalized_value = str(value or "").strip().lower()
 
@@ -1809,26 +1837,7 @@ def initialize_database():
         """
     )
 
-    cursor.execute(
-        """
-        CREATE TABLE IF NOT EXISTS card_prices (
-            card_uuid TEXT PRIMARY KEY,
-            tcgplayer_normal_price REAL,
-            tcgplayer_foil_price REAL,
-            tcgplayer_etched_price REAL,
-            currency TEXT,
-            price_date TEXT,
-            updated_at_utc TEXT
-        )
-        """
-    )
-
-    cursor.execute(
-        """
-        CREATE INDEX IF NOT EXISTS idx_card_prices_uuid
-        ON card_prices (card_uuid)
-        """
-    )
+    ensure_card_price_schema(cursor)
 
     cursor.execute(
         """
@@ -3227,7 +3236,11 @@ def get_custom_draft_set_pack_card_pool(set_code):
             cc.set_code AS card_set_code,
             cc.collector_number,
             cc.rarity,
+            cc.edhrec_rank,
+            cc.edhrec_saltiness,
+            cc.promo_types_json,
             cc.type_line,
+            CASE WHEN cc.is_dual_faced = 1 THEN cc.faces_json END AS faces_json,
             cc.mana_cost,
             cc.mana_value,
             cc.colors_json,

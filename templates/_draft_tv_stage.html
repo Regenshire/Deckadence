@@ -1,0 +1,41 @@
+<section id="tvStage" class="rc-stage idle" hidden
+        data-highlights="{{ url_for('draft_tv.highlights') }}"
+        data-fallback="{{ url_for('static', filename='img/pack_art/_fallback/booster_default.png') }}">
+    {% if not embedded %}
+    <div id="tvIdle" data-spin-logo hidden>{% include "_spin_logo.html" %}</div>
+    <strong id="tvEmpty" hidden></strong>
+    {% endif %}
+    <canvas class="rc-land" aria-hidden="true"></canvas>
+    <div id="tvRail" class="rc-dial" aria-hidden="true" hidden></div>
+    <div class="rc-fold" aria-hidden="true">
+      <div class="rc-hero" hidden>
+        <div class="rc-face">
+          <img alt="">
+          <div class="rc-prism"></div>
+          <div class="rc-lustre"></div>
+        </div>
+      </div>
+    </div>
+    <canvas class="rc-fx" aria-hidden="true"></canvas>
+    <div class="rc-shade"></div>
+    <header class="rc-top">
+      <div class="rc-identity">
+        <div id="tvPortrait" class="rc-avatar"><img alt="" hidden><span></span></div>
+        <div class="tv-player">
+          <div id="tvLabel" class="rc-overline">Current player</div>
+          <h1 id="tvName" class="rc-name"></h1>
+        </div>
+      </div>
+      <div class="rc-brand">
+        <img src="{{ url_for('static', filename='img/Logos/deckadence.svg') }}" alt="Deckadence">
+        <div>Chaos Draft <b id="tvDraft"></b></div>
+      </div>
+    </header>
+    <div class="rc-highlights" role="group" aria-label="Possible pulls" hidden></div>
+    <div class="rc-caption">
+      <div class="rc-kicker"><i></i><span></span><i></i></div>
+      <h2 id="tvResult"></h2>
+      <div class="rc-sub" id="tvDetails"></div>
+    </div>
+    <div id="tvAnnouncement" role="status" aria-live="polite" aria-atomic="true"></div>
+</section>

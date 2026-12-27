@@ -226,6 +226,7 @@
                         },
                         "Failed to select player."
                     );
+                    window.draftTV.idle(screen.dataset.emptyState);
                 } catch (error) {
                     console.error(error);
                 }

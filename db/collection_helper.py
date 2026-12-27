@@ -3,11 +3,19 @@ from contextlib import closing
 import json
 
 from db.card_finishes import printing_metadata
-from db.card_treatments import printing_treatments, scene_printings
+from db.card_treatments import has_named_back, printing_treatments, scene_printings
 from db.database import get_db_connection
 
 
-CARD_LAYOUT = "c.layout NOT IN ('token','double_faced_token','emblem')"
+# A meld result is the combined back of two cards, never another copy to buy.
+# Match actual back names, since a collector-number suffix alone is ambiguous.
+CARD_LAYOUT = """
+    c.layout NOT IN ('token','double_faced_token','emblem')
+    AND NOT (c.layout='meld' AND EXISTS (
+        SELECT 1 FROM chaos_cards part
+        WHERE part.set_code=c.set_code AND part.layout='meld' AND part.back_face_name=c.card_name
+    ))
+"""
 FINISHES = ("nonfoil", "foil", "etched")
 QUOTE_SLOTS = {"normal": 0, "foil": 1, "etched": 2}
 
@@ -78,6 +86,7 @@ def printings(sets):
                     slots.append(1)
             cards[key] = dict(uid=uid, sid=sid, code=code, no=number or "", name=name,
                               alias=next((s for s in aliases if s != name), ""), rarity=rarity,
-                              dual=bool(dual), available=slots or [0], offers=offers,
+                              dual=bool(dual), frontOnly=has_named_back(layout, dual),
+                              available=slots or [0], offers=offers,
                               styles=styles, treatments=treatments if 1 in slots else [])
     return list(cards.values())

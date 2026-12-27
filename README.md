@@ -292,6 +292,26 @@ http://192.168.1.50:5050
 
 The exact address depends on the computer running Deckadence.
 
+### Show Chaos Draft on a TV
+
+1. Connect the TV and phone to the same network. On the TV, choose **Play → TV Display** in Deckadence. You can also open the TV address shown under the cast icon beside **Next Pack** in Silk or another TV browser.
+2. Scan the QR code on the TV with your phone or tablet and open the link. Chaos Draft opens and pairs automatically. For manual pairing, tap the cast icon beside **Next Pack** in Basic or Campaign Chaos Draft, enter the four digits and tap **Connect**.
+3. If the TV prompts you to **Enable sound**, select it with the remote.
+
+Spin on your phone or tablet. The wheel runs for nine seconds. The TV uses the winning pack's artwork for the background and adds a foil shimmer, particles, and sound effects. You can mute your phone independently. To disconnect, tap the cast icon again and choose **Stop broadcast**.
+
+If you close the phone tab, reopen Chaos Draft at the same Deckadence address in the same browser. It reconnects to the active TV automatically and leaves the last result on screen. The pairing expires after 10 minutes without a controller or two minutes without the TV.
+
+To pair a different phone or recover a lost connection, press **Select** on the TV remote or click the TV display. Choose **Disconnect & show code**, then scan the new QR code or enter the fresh digits on the phone. The button also appears after 30 seconds without a controller check-in.
+
+For a second monitor, choose **Open TV Display** in the cast dialog and move the new tab to that monitor.
+
+In **Settings → Chaos Draft Settings → Chaos Draft Sounds**, choose **Crystal Harp** (default), **Pixelated**, **Wheel of Fortune**, or **Classic** for the original effects. **Preview spin** plays the wheel and standard fanfare. **Jackpot fanfare** plays the bonus ending. Neither preview uses a pack. Save your choice and reopen Chaos Draft if it was already open. The TV follows the controller's profile on each spin.
+
+To add background music, put a short looping MP3 named `chaos-tv.mp3` in the Deckadence `data` folder, enable sound and refresh the draft and TV pages. The loop plays at 8% gain, drops to 3.5% during spins and 1.5% for the reveal, then fades back up.
+
+In Basic and Campaign, the music note beside the layout icon toggles music on this device. It starts on your first click in the draft on desktop. On touch devices, tap the note to start it. Your browser remembers the choice across both layouts. Sound effects and paired TV music are independent. The TV loop stops when you disconnect.
+
 ## 7. Optional: Install an Image Upscaler
 
 Deckadence provides optional AI image upscalers that run locally on your PC.
@@ -492,6 +512,8 @@ Optional upscaling plugins use separately distributed open-source machine-learni
 # Screenshots
 
 ## Chaos Draft
+
+Campaign spins avoid consecutive wins for the same set and booster type, even across player changes. If one product outnumbers all the others combined and didn't win the last spin, it wins next so other packs can separate the copies. The wheel can still show any unopened pack. A repeat can happen only when every remaining pack is the same product. Starting a new draft resets the sequence.
 
 <p align="center">
   <img src="docs/images/chaos-draft-spinner.jpg" alt="Randomly select pack in one of two Chaos Draft modes." width="1000">

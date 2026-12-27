@@ -2,7 +2,6 @@
 
 import re
 from datetime import date, timedelta
-from io import BytesIO
 from pathlib import Path
 
 import requests
@@ -19,13 +18,14 @@ def cache_files(wanted):
     from paths import CHAOS_IMAGE_CACHE_DIR
 
     folder = Path(CHAOS_IMAGE_CACHE_DIR)
-    if not folder.is_dir():
+    if not wanted or not folder.is_dir():
         return {}
-    return {
-        p.name[:36]: p
-        for p in sorted(folder.iterdir())
-        if p.name[:36] in wanted and PATTERN.fullmatch(p.name)
-    }
+    files = {}
+    for path in folder.iterdir():
+        uid = path.name[:36]
+        if uid in wanted and PATTERN.fullmatch(path.name):
+            files.setdefault(uid, []).append(path)
+    return files
 
 
 def sample(source):
@@ -45,24 +45,14 @@ def sample(source):
         return None
 
 
-def fetch(session, sid):
-    # Only accept a canonical Scryfall ID. Do not follow URLs stored in card data.
-    if not SID.fullmatch(sid or ""):
-        return None
-    url = f"https://cards.scryfall.io/normal/front/{sid[0]}/{sid[1]}/{sid}.jpg"
-    with session.get(url, timeout=(4, 10), stream=True, allow_redirects=False) as response:
-        if response.status_code == 404:
+def fetch(job, session, uid, sid):
+    try:
+        cached = job.cache_image(uid, sid, session)
+    except requests.HTTPError as exc:
+        if exc.response is not None and exc.response.status_code == 404:
             return None
-        response.raise_for_status()
-        if response.status_code != 200 or not response.headers.get("Content-Type", "").startswith("image/"):
-            return None
-        image = BytesIO()
-        for part in response.iter_content(65536):
-            image.write(part)
-            if image.tell() > 4_000_000:
-                return None
-        image.seek(0)
-        return sample(image)
+        raise
+    return sample(cached["absolute_path"]) if cached else None
 
 
 def plan(database, cards, previous=None):
@@ -104,8 +94,6 @@ def rebuild(database, cards, names):
 
 
 def index_art(job, database, cards, mode, previous):
-    from settings import APP_VERSION
-
     from .models import model_path
     from .visual import load_model
 
@@ -129,13 +117,16 @@ def index_art(job, database, cards, mode, previous):
             refs.combined.cache_clear()
 
     job.report(message="Indexing cached artwork…", total=len(local))
-    for i, (uid, path) in enumerate(local.items(), 1):
+    for i, (uid, paths) in enumerate(local.items(), 1):
         if job.stop.is_set():
             break
-        local_sample = sample(path)
-        if local_sample is not None:
-            batch[uid] = local_sample
-            remote.discard(uid)
+        # A damaged file at one quality should not hide another usable copy.
+        for path in sorted(paths, reverse=True):
+            local_sample = sample(path)
+            if local_sample is not None:
+                batch[uid] = local_sample
+                remote.discard(uid)
+                break
         if len(batch) >= 64:
             refs.encode(database, ARTWORK, batch)
             batch.clear()
@@ -148,9 +139,6 @@ def index_art(job, database, cards, mode, previous):
         return
     job.report(message="Downloading missing artwork from Scryfall…", processed=0, total=len(remote))
     with requests.Session() as session:
-        session.headers.update(
-            {"User-Agent": f"Deckadence/{APP_VERSION} (scanner artwork)", "Accept": "image/jpeg"}
-        )
         failed = 0
         try:
             for i, uid in enumerate(
@@ -158,7 +146,7 @@ def index_art(job, database, cards, mode, previous):
             ):
                 if job.stop.wait(0.15):
                     break
-                remote_sample = fetch(session, cards[uid][0])
+                remote_sample = fetch(job, session, uid, cards[uid][0])
                 if remote_sample is None:
                     failed += 1
                 else:

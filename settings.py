@@ -155,6 +155,20 @@ CHAOS_DRAFT_MODE_VALUES = {
     "preprint_chaos_draft",
 }
 
+CHAOS_SOUND_PROFILES = {
+    "crystal_harp": "Crystal Harp",
+    "pixelated": "Pixelated",
+    "wheel_of_fortune": "Wheel of Fortune",
+    "classic": "Classic",
+}
+DEFAULT_CHAOS_SOUND_PROFILE = "crystal_harp"
+
+
+def resolve_chaos_sound_profile(value):
+    if isinstance(value, str) and value in CHAOS_SOUND_PROFILES:
+        return value
+    return DEFAULT_CHAOS_SOUND_PROFILE
+
 
 def resolve_momir_mode_value(config):
     saved_mode = (config.get("momir_mode") or "").strip().lower()
@@ -383,6 +397,7 @@ DEFAULT_CONFIG = {
     "momir_default_token_variant": "dark",
     "open_print_in_new_tab": "1",
     "sound_enabled": "1",
+    "chaos_sound_profile": DEFAULT_CHAOS_SOUND_PROFILE,
     "debug_log": "0",
     "tower_pdf_draw_count": "7",
     "chaos_pack_types": "core,default,set,draft,play,collector,collector-special,jumpstart,jumpstart-v2,premium,vip,custom",

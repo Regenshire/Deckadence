@@ -29,7 +29,7 @@ from download_identity import get_download_user_agent
 from product_images import product_image_type
 
 from paths import DATABASE_PATH, RUNTIME_PACK_ART_DIR, get_pack_art_dir, get_static_dir
-from modes.pack_art_rendering import PackFaceComposer, PackPerspectiveCorrector
+from modes.pack_art_rendering import PackFaceComposer, PackPerspectiveCorrector, isolate_product, read_image
 
 PACK_TYPES = {'play': 'Play Booster', 'collector': 'Collector Booster', 'set': 'Set Booster',
               'draft': 'Draft Booster', 'jumpstart': 'Jumpstart Booster', 'sample': 'Collector Sample Pack',
@@ -38,8 +38,10 @@ PRODUCT_TYPES = {**PACK_TYPES, 'play_box': 'Play Booster Box', 'collector_box': 
                  'set_box': 'Set Booster Box', 'draft_box': 'Draft Booster Box', 'bundle': 'Bundle',
                  'gift_bundle': 'Gift Bundle', 'holiday_bundle': 'Holiday Bundle',
                  'commander_bundle': 'Commander Bundle', 'secret_lair_bundle': 'Secret Lair Bundle'}
-PACK_METHOD_RANK = {'front': 0, 'reconstructed': 1, 'created': 2, 'label': 3}
+PACK_METHOD_RANK = {'front': 0, 'product': 0, 'reconstructed': 1, 'cutout': 2, 'created': 3, 'label': 4}
+TCG_IMAGE_HOST = 'tcgplayer-cdn.tcgplayer.com'
 SPECIALTY_PRODUCTS = {
+    'MB1': {'draft': 'Draft Booster'},  # Retail Mystery Booster is photographed sideways.
     'MBC': {'draft': 'Commander Draft Booster', 'draft_box': 'Mystery Booster Commander Edition Box'},
     'SLZ': {'default': 'Zeta Booster'},
 }
@@ -55,6 +57,10 @@ class PackArtCancelled(Exception):
 
 class PackArtError(ValueError):
     """An unavailable or unsuitable source, safe to leave on the current fallback."""
+
+
+class _OpaquePhoto(PackArtError):
+    """Save this candidate for the second pass after checking transparent sources."""
 
 
 @dataclass(frozen=True)
@@ -85,6 +91,46 @@ def _set_code(value):
     if not re.fullmatch(r'[A-Z0-9]{2,8}', code) or code in {'CON', 'PRN', 'AUX', 'NUL'} or re.fullmatch(r'(COM|LPT)[0-9]', code):
         raise PackArtError('Expected a regular MTG set code, such as FIN or KHM.')
     return code
+
+
+def _pack_photo_ids(conn):
+    """Match MTGJSON's single-booster products, excluding other packaging and ambiguous IDs."""
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='simulator_sealed_products'").fetchone():
+        return {}
+    matches = {}
+    for code, set_name, key, name, pid in conn.execute("""
+            SELECT p.set_code, s.set_name, p.booster_name, p.name, p.tcg_id
+            FROM simulator_sealed_products p JOIN sets s ON s.set_code = p.set_code
+            WHERE p.category = 'booster_pack' AND p.tcg_id != ''"""):
+        if key not in {'draft', 'play', 'collector', 'set', 'jumpstart'} or not re.fullmatch(r'[1-9][0-9]{0,9}', str(pid)):
+            continue
+        prefix = _words(set_name) + ' '
+        names = {prefix + key + ' booster pack'}
+        if key in {'draft', 'jumpstart'}:
+            names.add(prefix + 'booster pack')
+        if code == 'MB1' and key == 'draft':
+            names.add(prefix + 'booster pack retail edition')
+        if _words(name) in names:
+            matches.setdefault((code, key), set()).add(str(pid))
+    photos = {}
+    for (code, key), ids in matches.items():
+        if len(ids) == 1:
+            photos.setdefault(code, {})[key] = next(iter(ids))
+    return photos
+
+
+def _discover_photos(source, code, set_name, photo_ids, page_url=None):
+    """Keep the exact catalogue photos available even when WPN has no product page."""
+    error = ''
+    try:
+        candidates = source.discover(code, set_name, page_url) if page_url else source.discover(code, set_name)
+    except (OSError, ValueError, requests.RequestException, zipfile.BadZipFile) as exc:
+        candidates, error = [], str(exc)
+    photos = [PackArtCandidate(code, key, product_label(code, key),
+                              f'https://www.tcgplayer.com/product/{pid}',
+                              f'https://{TCG_IMAGE_HOST}/product/{pid}_in_1000x1000.jpg')
+              for key, pid in photo_ids.items()]
+    return [*candidates, *photos], error
 
 
 class _WpnProducts(HTMLParser):
@@ -208,12 +254,16 @@ class WpnPackArtSource:
             parsed.hostname == 'images.ctfassets.net'
             and parsed.path.startswith('/0piqveu8x9oj/')
         ) or (
+            parsed.hostname == TCG_IMAGE_HOST
+            and not parsed.query and not parsed.fragment
+            and re.fullmatch(r'/product/[1-9][0-9]{0,9}_in_1000x1000\.jpg', parsed.path)
+        ) or (
             parsed.hostname == 'media.wizards.com'
             and (re.fullmatch(r'/\d{4}/wpn/marketing_materials/[a-zA-Z0-9_/-]+\.zip', parsed.path)
                  or re.fullmatch(r'/\d{4}/images/daily/[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+\.(?:png|webp)', parsed.path))
         )
         if parsed.scheme != 'https' or parsed.netloc != parsed.hostname or not valid:
-            raise PackArtError('Expected a public WPN product page or its image CDN.')
+            raise PackArtError('Expected a supported product page or pack image URL.')
 
     def _request(self, url, limit, byte_range=None):
         for _ in range(4):
@@ -308,14 +358,20 @@ class WpnPackArtSource:
             prefix = _words(set_name) + ' '
             if name.startswith(prefix):
                 name = name[len(prefix):]
-            match = re.fullmatch(r'(play|collector|draft|set|jumpstart) boosters?', name)
+            match = re.fullmatch(r'(play|collector|draft|set|jumpstart) (?:boosters?|booster packs?)', name)
             key = match[1] if match else None
+            # Before the Draft Booster branding, WPN called these "Booster Packs".
+            if name in {'booster pack', 'booster packs'}:
+                key = 'draft'
             key = product_image_type(name) or key
             if name in {'collector booster sample pack', 'collector booster sample packs'}:
                 key = 'sample'
             if not key or len(images) != 1:
                 continue  # Cases, multipacks and unrecognized variants are not supported products.
             image_url = urlsplit(urljoin(page_url, images[0]))
+            tagged = re.match(r'MTG([a-z0-9]{2,8})_EN_', Path(image_url.path).name, re.I)
+            if tagged and tagged[1].upper() != code:
+                continue
             # WPN thumbnails are 160 px. Dropping CDN transforms retrieves the source file.
             original_url = urlunsplit((image_url.scheme, image_url.netloc, image_url.path, '', ''))
             WpnPackArtSource._validate_url(original_url)
@@ -412,6 +468,20 @@ class PackArtFormatter:
     MAX_EDGE_SLOPE = 0.025
 
     @staticmethod
+    def _cutout(image_bytes):
+        try:
+            image = read_image(image_bytes)
+        except ValueError as exc:
+            raise PackArtError(str(exc)) from exc
+        alpha = image.getchannel('A')
+        minimum, maximum = alpha.getextrema()
+        if minimum == 255:
+            raise _OpaquePhoto('Product photo has an opaque background.')
+        if not maximum or minimum != 0:
+            raise PackArtError('Expected a transparent product cutout.')
+        return image.crop(alpha.getbbox())
+
+    @staticmethod
     def _slope(points):
         count = len(points)
         sx, sy = sum(x for x, _ in points), sum(y for _, y in points)
@@ -447,15 +517,7 @@ class PackArtFormatter:
             raise PackArtError('Angled pack view; a front-facing source image is required.')
 
     def format(self, image_bytes):
-        with Image.open(BytesIO(image_bytes)) as source:
-            if source.width * source.height > 25_000_000 or getattr(source, 'n_frames', 1) != 1:
-                raise PackArtError('Expected one reasonably sized product image.')
-            image = ImageOps.exif_transpose(source).convert('RGBA')
-        alpha = image.getchannel('A')
-        box = alpha.getbbox()
-        if not box or alpha.getextrema()[0] != 0:
-            raise PackArtError('Expected a transparent product cutout; background removal needs review.')
-        image = image.crop(box)
+        image = self._cutout(image_bytes)
         if image.width < 120 or image.height < 220 or not 0.4 <= image.width / image.height <= 0.7:
             raise PackArtError('Image is too small or does not have single-booster proportions.')
         self.check_front_view(image)
@@ -468,15 +530,7 @@ class PackArtFormatter:
 
     def format_specialty(self, image_bytes):
         """Normalize verified specialty wrappers to an upright pack orientation."""
-        with Image.open(BytesIO(image_bytes)) as source:
-            if source.width * source.height > 25_000_000 or getattr(source, 'n_frames', 1) != 1:
-                raise PackArtError('Expected one reasonably sized specialty pack.')
-            image = ImageOps.exif_transpose(source).convert('RGBA')
-        alpha = image.getchannel('A')
-        box = alpha.getbbox()
-        if not box or alpha.getextrema()[0] != 0:
-            raise PackArtError('Expected a transparent specialty pack cutout.')
-        image = image.crop(box)
+        image = self._cutout(image_bytes)
         if min(image.size) < 120 or not .40 <= image.width/image.height <= 2.1:
             raise PackArtError('Unexpected specialty wrapper proportions.')
         self.check_front_view(image)
@@ -492,14 +546,7 @@ class PackArtFormatter:
 
     def format_product(self, image_bytes):
         """Boxes and bundles retain the official product view, on a wider canvas."""
-        with Image.open(BytesIO(image_bytes)) as source:
-            if source.width * source.height > 25_000_000 or getattr(source, 'n_frames', 1) != 1:
-                raise PackArtError('Expected one reasonably sized product image.')
-            image = ImageOps.exif_transpose(source).convert('RGBA')
-        box = image.getchannel('A').getbbox()
-        if not box or image.getchannel('A').getextrema()[0] != 0:
-            raise PackArtError('Expected a transparent product image.')
-        image = image.crop(box)
+        image = self._cutout(image_bytes)
         if min(image.size) < 100:
             raise PackArtError('Product image is too small.')
         image = ImageOps.contain(image, self.PRODUCT_SIZE, Image.Resampling.LANCZOS)
@@ -545,9 +592,9 @@ class PackArtDownloader:
         return None
 
     def upgrade_info(self, set_code, product_type):
-        """Only generated runtime fallbacks with matching provenance can be replaced."""
+        """Only lower-priority runtime images with matching provenance can be upgraded."""
         existing = self.existing(set_code, product_type)
-        if existing is None or existing.parent.parent != self.output_dir or product_type not in PACK_TYPES:
+        if existing is None or existing.parent.parent != self.output_dir:
             return None
         code = _set_code(set_code)
         if self.bundled_dir and any((self.bundled_dir / variant / (product_type + '.png')).is_file()
@@ -558,13 +605,16 @@ class PackArtDownloader:
             if sidecar.stat().st_size > 65536:
                 return None
             metadata = json.loads(sidecar.read_text(encoding='utf-8'))
-            if (not isinstance(metadata, dict) or metadata.get('method') not in {'reconstructed', 'created', 'label'}
+            methods = {'reconstructed', 'cutout', 'created', 'label'} if product_type in PACK_TYPES else {'cutout'}
+            if (not isinstance(metadata, dict) or metadata.get('method') not in methods
                     or metadata.get('set_code') != code or metadata.get('booster_key') != product_type
                     or metadata.get('generator') not in {None, 'deckadence-pack-art'}):
                 return None
             digest = hashlib.sha256(existing.read_bytes()).hexdigest()
+            if metadata['method'] == 'cutout' and not metadata.get('sha256'):
+                return None
             if metadata.get('sha256') and metadata['sha256'] != digest:
-                return None  # A user edited/replaced the generated image; keep it.
+                return None  # A user edited/replaced the image; keep it.
             return {'path': existing, 'method': metadata['method'], 'sha256': digest, 'design': metadata.get('design')}
         except (OSError, ValueError):
             return None
@@ -586,18 +636,17 @@ class PackArtDownloader:
 
     def download_best(self, set_code, product_type, candidates, set_name=None, discovery_error='',
                       release_date='', pack_style='auto', base_color=None):
-        """Original, rectified wrapper, set artwork, then a local era-based face.
+        """Transparent photo, corrected transparent view, plain backdrop, then generated art.
 
-        Every original view is checked before reconstruction. Keep at most three
-        failed images for that second pass, avoiding repeat downloads and bounding
-        memory. Boxes and bundles always use real product photos.
+        Retain a bounded number of candidates for local retries, without another
+        download. Boxes and bundles always use real product photos.
         """
         code = _set_code(set_code)
         existing = self.existing(code, product_type)
         upgrade = self.upgrade_info(code, product_type) if existing else None
         if existing and not upgrade:
             return {'status': 'existing', 'path': str(existing)}
-        rank_limit = PACK_METHOD_RANK[upgrade['method']] if upgrade else 4
+        rank_limit = PACK_METHOD_RANK[upgrade['method']] if upgrade else float('inf')
         design = PackFaceComposer.design(code, release_date, pack_style, base_color)
         refresh_design = upgrade and upgrade['method'] in {'created', 'label'} and upgrade['design'] != design
         render_options = {'release_date': release_date, 'style': pack_style, 'base_color': base_color}
@@ -605,27 +654,39 @@ class PackArtDownloader:
         candidates = tuple(candidates)
         if any(c.set_code.upper() != code or c.booster_key != product_type for c in candidates):
             raise PackArtError('Expected images of exactly one set and product type.')
-        errors, angled = ([discovery_error] if discovery_error else []), []
+        errors = [discovery_error] if discovery_error else []
+        angled, opaque = [], []
+        catalog_photo = None
         is_pack = product_type in PACK_TYPES
+        format_photo = (self.formatter.format_product if not is_pack else
+                        self.formatter.format_specialty if code in SPECIALTY_PRODUCTS else self.formatter.format)
         self.stage_callback('Finding front-facing pack' if is_pack else 'Downloading product image')
         for candidate in candidates:
             self._check_cancelled()
+            # A JPEG cannot improve an existing photo that needs a transparent upgrade.
+            if (rank_limit <= PACK_METHOD_RANK['cutout'] and not candidate.archive_member
+                    and urlsplit(candidate.image_url).path.lower().endswith(('.jpg', '.jpeg'))):
+                continue
+            if urlsplit(candidate.image_url).hostname == TCG_IMAGE_HOST:
+                # Fetch this JPEG only if both transparent and plain-background WPN photos fail.
+                catalog_photo = candidate
+                continue
             try:
                 data = self.source.image_bytes(candidate)
-                if is_pack:
-                    try:
-                        image_bytes = (self.formatter.format_specialty(data) if code in SPECIALTY_PRODUCTS
-                                       else self.formatter.format(data))
-                    except ValueError:
-                        if len(angled) < 3 and len(data) <= 16 * 1024 * 1024:
-                            angled.append((candidate, data))
-                        raise
-                else:
-                    image_bytes = self.formatter.format_product(data)
+                try:
+                    image_bytes = format_photo(data)
+                except _OpaquePhoto:
+                    if rank_limit > PACK_METHOD_RANK['cutout'] and len(opaque) < 3 and len(data) <= 16 * 1024 * 1024:
+                        opaque.append((candidate, data))
+                    continue
+                except ValueError:
+                    if is_pack and len(angled) < 3 and len(data) <= 16 * 1024 * 1024:
+                        angled.append((candidate, data))
+                    raise
                 return self._install(candidate, image_bytes, 'front' if is_pack else 'product', upgrade=upgrade)
             except (OSError, ValueError, requests.RequestException, zipfile.BadZipFile, Image.DecompressionBombError) as error:
                 errors.append(str(error))
-        if is_pack and rank_limit > 1:
+        if angled and rank_limit > PACK_METHOD_RANK['reconstructed']:
             self.stage_callback('Reconstructing pack')
             for candidate, data in angled:
                 self._check_cancelled()
@@ -634,7 +695,27 @@ class PackArtDownloader:
                     return self._install(candidate, image_bytes, 'reconstructed', upgrade=upgrade)
                 except (OSError, ValueError, Image.DecompressionBombError) as error:
                     errors.append(str(error))
-        if is_pack and (rank_limit > 2 or (rank_limit == 2 and refresh_design)):
+        if catalog_photo:
+            opaque.append((catalog_photo, None))
+        if opaque:
+            self.stage_callback('Removing plain background')
+            for candidate, data in opaque:
+                self._check_cancelled()
+                try:
+                    if data is None:
+                        data = self.source.image_bytes(candidate)
+                    cutout = isolate_product(data, wrapper=is_pack)
+                    self._check_cancelled()
+                    try:
+                        image_bytes = format_photo(cutout)
+                    except ValueError:
+                        if not is_pack:
+                            raise
+                        image_bytes = self.corrector.reconstruct(cutout)
+                    return self._install(candidate, image_bytes, 'cutout', upgrade=upgrade)
+                except (OSError, ValueError, requests.RequestException, Image.DecompressionBombError) as error:
+                    errors.append(str(error))
+        if is_pack and (rank_limit > PACK_METHOD_RANK['created'] or (refresh_design and upgrade['method'] == 'created')):
             self._check_cancelled()
             self.stage_callback('Creating pack from set artwork')
             asset_provider = getattr(self.source, 'construction_assets', None)
@@ -655,7 +736,7 @@ class PackArtDownloader:
                 except (OSError, ValueError, requests.RequestException, zipfile.BadZipFile, Image.DecompressionBombError) as error:
                     errors.append(str(error))
         self._check_cancelled()
-        if existing and not (rank_limit == 3 and refresh_design):
+        if existing and not (refresh_design and upgrade['method'] == 'label'):
             return {'status': 'existing', 'path': str(existing), 'method': upgrade['method'],
                     'detail': 'Existing fallback kept; no higher-priority artwork was available.'}
         if is_pack:
@@ -750,6 +831,7 @@ def pack_art_catalog(database_path=DATABASE_PATH):
             WHERE b.booster_weight > 0
             GROUP BY s.set_code, b.booster_name ORDER BY s.release_date DESC, s.set_name''').fetchall()
         inventory = {}
+        photos = _pack_photo_ids(conn)
         if conn.execute("SELECT 1 FROM sqlite_master WHERE name='pack_image_products'").fetchone():
             inventory = {code: json.loads(types) for code, types in conn.execute(
                 'SELECT set_code, types_json FROM pack_image_products')}
@@ -764,7 +846,9 @@ def pack_art_catalog(database_path=DATABASE_PATH):
             code = _set_code(code)
         except PackArtError:
             continue
-        item = sets.setdefault(code, {'set_code': code, 'set_name': name, 'release_date': released, 'pack_types': [], 'product_types': inventory.get(code)})
+        item = sets.setdefault(code, {'set_code': code, 'set_name': name, 'release_date': released,
+                                     'pack_types': [], 'product_types': inventory.get(code),
+                                     'photo_ids': photos.get(code, {})})
         if key not in item['pack_types']:
             item['pack_types'].append(key)
     return list(sets.values())
@@ -995,14 +1079,9 @@ class PackArtJobs:
                             missing.append(key)
                     if missing:
                         self._update(stage='Finding images', message=f"{item['set_name']} ({code})")
-                        discovery_error = ''
-                        try:
-                            candidates = source.discover(code, item['set_name'])
-                        except PackArtCancelled:
-                            raise
-                        except (OSError, ValueError, requests.RequestException, zipfile.BadZipFile) as error:
-                            self._check_cancelled()
-                            candidates, discovery_error = [], str(error)
+                        candidates, discovery_error = _discover_photos(
+                            source, code, item['set_name'], item.get('photo_ids', {}))
+                        self._check_cancelled()
                         confirmed = {candidate.booster_key for candidate in candidates}
                         for key in missing:
                             # Without local metadata, only request products actually listed by the source.
@@ -1048,6 +1127,7 @@ def main(argv=None):
     if len(args.sets) != 1 and (args.set_name or args.page_url):
         parser.error('--set-name and --page-url require exactly one set code.')
     failed = False
+    photos = None
     with closing(WpnPackArtSource()) as source:
         downloader = PackArtDownloader(
             RUNTIME_PACK_ART_DIR if args.install else args.output or '.', source,
@@ -1062,13 +1142,15 @@ def main(argv=None):
                     uri = Path(DATABASE_PATH).resolve().as_uri() + '?mode=ro'
                     with closing(sqlite3.connect(uri, uri=True)) as conn:
                         row = conn.execute('SELECT set_name, release_date FROM sets WHERE upper(set_code)=?', (code,)).fetchone()
+                        if photos is None and not args.page_url:
+                            photos = _pack_photo_ids(conn)
                     if not row:
                         raise PackArtError('Set not found; provide --set-name or import the card database first.')
                     name = row[0]
                     released = released or row[1]
-                candidates = source.discover(code, name, args.page_url)
+                candidates, discovery_error = _discover_photos(source, code, name, (photos or {}).get(code, {}), args.page_url)
                 if not candidates:
-                    raise PackArtError('No supported individual booster images were found on this page.')
+                    raise PackArtError(discovery_error or 'No supported individual booster images were found on this page.')
                 groups = {}
                 for candidate in candidates:
                     groups.setdefault(candidate.booster_key, []).append(candidate)
@@ -1077,6 +1159,7 @@ def main(argv=None):
                     try:
                         if args.install or args.output:
                             result = downloader.download_best(code, candidate.booster_key, variants, set_name=name,
+                                discovery_error=discovery_error,
                                 release_date=released, pack_style=args.pack_style, base_color=args.base_color)
                             print(json.dumps({'set_code': code, 'booster_key': candidate.booster_key, **result}))
                         else:

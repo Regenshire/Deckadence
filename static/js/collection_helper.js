@@ -50,15 +50,21 @@ async function request(url,options={}){
   if(!response.ok||!result.ok)throw Error(result.message||'Could not load the card library.');
   return result;
 }
+let generatingPDF=false;
+function updateOutputs(){
+  const disabled=!current?.missing.length||out.getAttribute('aria-busy')==='true';
+  $('#print').disabled=$('#looking').disabled=generatingPDF||disabled;
+  $('#export').disabled=disabled;
+}
 function busy(active){
   out.setAttribute('aria-busy',String(active));
   $('#run').disabled=active;
-  $('#print').disabled=generatingPDF||active||!current?.missing.length;
+  updateOutputs();
 }
 function empty(title,message){
   current=null;
   $('#summary').hidden=$('#count').hidden=$('#pager').hidden=$('#printingCount').hidden=true;
-  $('#print').disabled=true;
+  updateOutputs();
   out.innerHTML='<div class="empty">'+glyph('magnifying-glass')+'<h2>'+esc(title)+'</h2><p>'+esc(message)+'</p></div>';
 }
 function requestError(error){
@@ -264,7 +270,11 @@ function summarize(){
   '<div class="estimate" title="'+esc(tip)+'"><small>Estimated cost</small><strong>'+estimate+'</strong></div>';
   $('#count').textContent=num(current.needed);
   $('#printingCount').textContent=current.target>1&&missing.length?'· '+num(missing.length)+(missing.length===1?' printing':' printings'):'';
-  $('#print').disabled=generatingPDF||!missing.length;
+  updateOutputs();
+  if(shopping.open){
+    if(missing.length)renderStore();
+    else shopping.close();
+  }
 }
 
 
@@ -578,6 +588,7 @@ out.addEventListener('scroll',()=>{if(cardMenu.matches(':popover-open'))cardMenu
 
 finder.onclose=()=>{
   pending?.abort();
+  if(shopping.open)shopping.close();
   feedback.hidden=true;
   hideMenus();
   host.removeAttribute('open');
@@ -639,6 +650,7 @@ function printTitle(){
   $('#printOrder').title='Print options · '+paperSize.selectedOptions[0].text+' · '+orderTitle();
   $('#printOrder').classList.toggle('custom',printSort!=='set');
   $('#print').title='Print to PDF · '+orderTitle();
+  $('#looking').title='PDF without prices or Have quantities · '+orderTitle();
 }
 printTitle();
 $('#printMenu').addEventListener('toggle',()=>{
@@ -648,11 +660,98 @@ $('#printMenu').addEventListener('toggle',()=>{
 $('#printOptions').onchange=e=>{
   printSort=e.target.value;remember('printSort',printSort);printTitle();$('#printMenu').hidePopover();$('#printOrder').focus();
 };
-let generatingPDF=false;
-async function printList(){
+function download(blob,name){
+  const url=URL.createObjectURL(blob);
+  const link=document.createElement('a');
+  link.href=url;
+  link.download=name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),60000);
+}
+
+const shopping=$('#shopping'),shopText=$('#shopText');
+const stores={
+  cardkingdom:{
+    name:'Card Kingdom',url:'https://www.cardkingdom.com/builder',action:'Open Deck Builder',
+    info:'Paste this list into Deck Builder. Copies with the same name are combined. Choose editions and finishes on Card Kingdom.'
+  },
+  manapool:{
+    name:'Mana Pool',url:'https://manapool.com/add-deck',action:'Open Mass Entry',
+    info:'Paste this list into Mass Entry. Check the matching printings before buying. Mana Pool may substitute another finish if foil (*F*) or etched (*E*) is unavailable.'
+  }
+};
+let store=recall('store','cardkingdom')==='manapool'?'manapool':'cardkingdom';
+let deckLines;
+function renderStore(){
+  const {name,url,action,info}=stores[store];
+  const lines=deckLines(current.missing.map(c=>({
+    quantity:c.need,name:c.name,frontOnly:c.frontOnly??c.dual,code:c.code,number:c.no,finish:c.finish
+  })),store);
+  for(const button of $$('#stores button'))button.setAttribute('aria-pressed',String(button.dataset.store===store));
+  $('#shopInfo').textContent=info;
+  $('#shopCount').textContent=num(current.needed)+(current.needed===1?' card':' cards')+' · '+num(lines.length)+(lines.length===1?' line':' lines');
+  $('#shopLink').href=url;
+  $('#shopLink span').textContent=action;
+  shopText.value=lines.join('\n');
+  shopText.setAttribute('aria-label',name+' list');
+  shopText.scrollTop=shopText.scrollLeft=0;
+  $('#copyStatus').textContent='';
+}
+$('#export').onclick=async()=>{
   hideMenus();
-  if(generatingPDF||!finder.open||!current?.missing.length)return;
+  const result=current;
+  if(!result?.missing.length)return;
+  try{
+    ({deckLines}=await import('./catalogue_export.js?v=helper-shopping-1'));
+    if(!finder.open||current!==result||!result.missing.length||shopping.open)return;
+    renderStore();
+    shopping.showModal();
+    $('#stores [aria-pressed=true]').focus();
+  }catch{reportSave('Could not open the export. Please try again.',true);}
+};
+for(const button of $$('#stores button'))button.onclick=()=>{
+  store=button.dataset.store;
+  remember('store',store);
+  renderStore();
+};
+$('#shopClose').onclick=()=>shopping.close();
+shopping.onclose=()=>{shopText.value='';};
+$('#shopFile').onclick=()=>{
+  download(new Blob([shopText.value],{type:'text/plain;charset=utf-8'}),'Deckadence - '+stores[store].name+'.txt');
+};
+$('#shopCopy').onclick=async()=>{
+  const text=shopText.value;
+  let copied=false;
+  try{
+    await navigator.clipboard.writeText(text);
+    copied=true;
+  }catch{
+    // On HTTP connections the Clipboard API may be unavailable.
+    if(!shopping.open||text!==shopText.value)return;
+    shopText.focus();
+    shopText.select();
+    try{copied=document.execCommand('copy');}catch{}
+  }
+  if(shopping.open&&text===shopText.value)$('#copyStatus').textContent=copied?'Copied':'Text selected. Use Copy or save the file.';
+};
+
+function checklistData(looking){
   const {missing,codes,rarity,foil,min,max,scope,estimate}=current;
+  // Sort a snapshot of every page. Only send the fields used by this sheet.
+  const data={
+    sheet:looking?'looking':'checklist',paper:paperSize.value,
+    sets:codes.map(k=>k+' · '+sets[k][0]).join(' / '),
+    rows:[...missing].sort(compareBy(printSort)).map(c=>{
+      const row=[c.code+' #'+c.no,c.name,c.alias||'',rarities[c.rarity]||'—',finishName(c)];
+      return looking?row.concat(num(c.need)):row.concat(num(c.have),num(c.need),price(c.cost));
+    })
+  };
+  if(looking){
+    data.sets+='  ·  '+num(current.needed)+(current.needed===1?' card needed':' cards needed');
+    return data;
+  }
   const filters=[scope,current.target+' '+(current.target===1?'copy':'copies')+' per card',
     rarity.length?rarity.map(k=>rarities[k]).join(', '):'Any rarity',
     foil.length?foil.map(i=>fields.foil[i]).join(', '):'Any finish'];
@@ -660,21 +759,18 @@ async function printList(){
   if(current.daggers)filters.push('Includes † variants');
   if(min!=null)filters.push('Min '+price(min));
   if(max!=null)filters.push('Max '+price(max));
-
-  // All pages, in print order. Keep the on-screen list and its price snapshot intact.
-  const documentData={
-    paper:paperSize.value,
-    sets:codes.map(k=>k+' · '+sets[k][0]).join(' / '),
-    filters:filters.join(' · '),
-    summary:num(current.needed)+' missing · Estimated cost '+estimate+' · NM, USD · '+orderTitle(),
-    rows:[...missing].sort(compareBy(printSort)).map(c=>[
-      c.code+' #'+c.no,c.name,c.alias||'',rarities[c.rarity]||'—',finishName(c),
-      num(c.have),num(c.need),price(c.cost)
-    ])
-  };
-  const button=$('#print');
+  data.filters=filters.join(' · ');
+  data.summary=num(current.needed)+' missing · Estimated cost '+estimate+' · NM, USD · '+orderTitle();
+  return data;
+}
+async function printList(looking){
+  hideMenus();
+  if(generatingPDF||!finder.open||!current?.missing.length)return;
+  const documentData=checklistData(looking);
+  const button=$(looking?'#looking':'#print');
+  const original=button.innerHTML;
   generatingPDF=true;
-  button.disabled=true;
+  updateOutputs();
   button.setAttribute('aria-busy','true');
   button.innerHTML=glyph('spinner','fa-spin')+'<span>Creating PDF…</span>';
   try{
@@ -685,22 +781,16 @@ async function printList(){
       const result=await response.json().catch(()=>null);
       throw Error(result?.message||'Could not generate the checklist PDF. Please try again.');
     }
-    const url=URL.createObjectURL(await response.blob());
-    const link=document.createElement('a');
-    link.href=url;
-    link.download='Deckadence Collection Helper.pdf';
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(()=>URL.revokeObjectURL(url),60000);
+    download(await response.blob(),looking?'Deckadence I am Looking For.pdf':'Deckadence Collection Helper.pdf');
   }catch(error){
     if(finder.open)reportSave(error.message,true);
   }finally{
     generatingPDF=false;
     button.removeAttribute('aria-busy');
-    button.innerHTML=glyph('file-pdf')+'<span>Print to PDF</span>';
-    button.disabled=!current?.missing.length||out.getAttribute('aria-busy')==='true';
+    button.innerHTML=original;
+    updateOutputs();
   }
 }
-$('#print').onclick=printList;
+$('#print').onclick=()=>printList(false);
+$('#looking').onclick=()=>printList(true);
 })();

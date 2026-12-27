@@ -4,13 +4,16 @@ body:has(#collectionHelper[open]){overflow:hidden}
 <div id="collectionHelper" data-pdf="{{ url_for('catalogue.helper_pdf') }}" data-url="{{ url_for('catalogue.helper_printings') }}" data-sets="{{ url_for('catalogue.helper_sets') }}" data-static="{{ url_for('static',filename='') }}">
 <template shadowrootmode="open">
 <link rel="stylesheet" href="{{ url_for('static',filename='vendor/fontawesome/css/all.min.css') }}">
-<link rel="stylesheet" href="{{ url_for('static',filename='css/collection_helper.css',v='catalogue-treatment-1') }}">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/collection_helper.css',v='helper-shopping-1') }}">
 <svg aria-hidden="true" style="position:absolute;width:0;height:0"><symbol id="findIcon" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 27H6a2 2 0 0 1-2-2V7c0-1.1.9-2 2-2h13a2 2 0 0 1 2 2v4M9 1.8h14a2 2 0 0 1 2 2V10"/><circle cx="20" cy="20" r="6.8"/><path d="m25 25 5 5M9.5 10v5m-2.5-2.5h5"/></symbol></svg>
 <dialog id="finder" aria-labelledby="title">
  <div class="frame">
  <header class="heading">
   <svg class="glyph" aria-hidden="true"><use href="#findIcon"/></svg><h1 id="title" tabindex="-1">Collection Helper</h1>
   <div class="destination"><i class="fa-solid fa-book"></i><span id="place"></span></div>
+  <div class="outputs">
+  <button id="export" type="button" disabled aria-haspopup="dialog"><i class="fa-solid fa-file-export" aria-hidden="true"></i>Export</button>
+  <button id="looking" type="button" disabled title="Download a PDF without prices or Have quantities"><i class="fa-solid fa-list-check" aria-hidden="true"></i><span>I am Looking For</span></button>
   <div class="printGroup">
    <button id="print" disabled title="Print to PDF" aria-label="Print to PDF"><i class="fa-solid fa-file-pdf"></i><span>Print to PDF</span></button>
    <button id="printOrder" aria-label="Print options" title="Print options" popovertarget="printMenu"><i class="fa-solid fa-chevron-down"></i></button>
@@ -20,6 +23,7 @@ body:has(#collectionHelper[open]){overflow:hidden}
     </label>
     <b>Print order</b><div id="printOptions"></div>
    </div>
+  </div>
   </div>
   <button id="size" type="button" class="bare" aria-label="Maximize" title="Maximize" aria-pressed="false" aria-controls="finder"><i class="fa-solid fa-expand" aria-hidden="true"></i></button>
   <button id="exit" class="bare" aria-label="Close" title="Close"><i class="fa-solid fa-xmark"></i></button>
@@ -68,6 +72,27 @@ body:has(#collectionHelper[open]){overflow:hidden}
  </section>
  </div>
  </div>
+</dialog>
+<dialog id="shopping" aria-labelledby="shopTitle">
+ <header><h2 id="shopTitle">Export missing cards</h2>
+  <button id="shopClose" class="bare" aria-label="Close export" title="Close"><i class="fa-solid fa-xmark"></i></button>
+ </header>
+ <div class="shopBody">
+  <div id="stores" role="group" aria-label="Export format">
+   <button data-store="cardkingdom" aria-pressed="true" autofocus>Card Kingdom</button>
+   <button data-store="manapool" aria-pressed="false">Mana Pool</button>
+  </div>
+  <p id="shopInfo"></p>
+  <div class="shopMeta"><label for="shopText" id="shopCount"></label>
+   <a id="shopLink" target="_blank" rel="noopener noreferrer"><span></span> <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i></a>
+  </div>
+  <textarea class="scroll" id="shopText" readonly spellcheck="false" wrap="off" aria-label="Missing cards to copy"></textarea>
+ </div>
+ <footer>
+  <span id="copyStatus" role="status"></span>
+  <button id="shopFile"><i class="fa-solid fa-download" aria-hidden="true"></i>Save .txt</button>
+  <button id="shopCopy" class="primary"><i class="fa-solid fa-copy" aria-hidden="true"></i>Copy list</button>
+ </footer>
 </dialog>
 <dialog id="inspect" aria-label="Card detail"><div id="art"></div>
  <button id="flip" class="bare" title="Show back" aria-label="Show back" hidden><i class="fa-solid fa-rotate"></i></button>

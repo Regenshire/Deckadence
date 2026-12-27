@@ -11,6 +11,13 @@
   }
 }
 
+/* Browsers can use the SVG's layout size when drawing it onto the square logo canvas. */
+.chaos-draft-spin-logo .chaos-draft-spin-logo-base {
+  width: auto;
+  aspect-ratio: 1;
+  margin: auto;
+}
+
 .chaos-draft-spin-logo .chaos-draft-orbit-canvas {
   display: none;
 }

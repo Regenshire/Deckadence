@@ -37,17 +37,20 @@ function table(header,rows,delimiter=",",showHeader=true) {
 // Deck import is one card per line. Keep the full collector number and finish.
 // Moxfield uses the same full printing order as Chaos Draft, plus finish markers.
 const deckFormats = {
-  moxfield: {quantity:n=>String(n), set:code=>code.toUpperCase()},
-  archidekt: {quantity:n=>n+"x", set:code=>code.toLowerCase()}
+  moxfield: {quantity:String, set:code=>"("+code.toUpperCase()+")"},
+  archidekt: {quantity:n=>n+"x", set:code=>"("+code.toLowerCase()+")"},
+  manapool: {quantity:String, set:code=>"["+code.toUpperCase()+"]"},
+  // Deck Builder combines card names. Editions and finishes are chosen there.
+  cardkingdom: {quantity:String, nameOnly:true}
 };
 const singleLine = value => String(value??"").replace(/[\r\n]+/g," ").trim();
 export function deckLines(entries,target="moxfield") {
   const format=deckFormats[target],lines=new Map();
   for(const row of entries){
     const name=singleLine(platformName(row)),code=singleLine(row.code),number=singleLine(row.number);
-    const printing=code?" ("+format.set(code)+")"+(number?" "+number:""):"";
+    const printing=code&&!format.nameOnly?" "+format.set(code)+(number?" "+number:""):"";
     const finish=row.finish===1?" *F*":row.finish===2?" *E*":"";
-    const key=name+printing+finish;
+    const key=format.nameOnly?name:name+printing+finish;
     lines.set(key,(lines.get(key)||0)+row.quantity);
   }
   return [...lines].map(([identity,n])=>format.quantity(n)+" "+identity);
@@ -125,7 +128,7 @@ export function formatList(rows,target,options={}) {
   if(Object.hasOwn(deckFormats,target)){
     // Collection import is a separate destination. A missing mode must always
     // produce the same deck text as the default preview, clipboard and TXT.
-    if(options.mode==="collection"||options.mode==="compare"){
+    if((target==="moxfield"||target==="archidekt")&&(options.mode==="collection"||options.mode==="compare")){
       return target==="moxfield"?table(moxHeader,rows.map(moxRow)):table(archHeader,rows.map(archRow));
     }
     const lines=deckLines(rows,target);

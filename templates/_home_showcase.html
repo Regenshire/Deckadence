@@ -1,11 +1,24 @@
 {% set features = [
-  ('Chaos Draft', 'Draft through the ages', 'Build a draft from any era—or your own packs.', 'Start a draft', 'play_draft'),
-  ('Play Momir', 'Expect the unexpected', 'Turn a land and mana into an unexpected creature.', 'Play Momir', 'play_momir'),
-  ('Custom Sets', 'Your world. Your cards.', 'Bring your own art and ideas together into a playable set.', 'Open Custom Sets', 'sets'),
-  ('Deck Roulette', 'Let fate choose', 'Choose colors and a format. Discover your next deck.', 'Spin the wheel', 'deck_roulette'),
-  ('Pack Simulator', 'One more pack', 'Open boosters and reveal what’s inside... just one more pack!', 'Open some packs', 'pack_simulator'),
-  ('Deck Builder', 'Make every card count', 'Build a deck, test your ideas, and get ready to play.', 'Build a deck', 'deckbuilder_index'),
-  ('Draft Testing', 'Pick. Pass. Build.', 'Draft with simulated players, then build a deck from your picks.', 'Draft Simulator' if has_existing_campaigns else 'Setup a campaign', 'draft_testing_setup')
+  ('Card Catalogue & Scanner', 'From stack to binder',
+   'Scan cards with your phone or webcam. Organize them in binders and see which copies are free for your next deck.',
+   'Open Card Catalogue', 'catalogue.index', 'Sol Ring moves from the phone scanner into a six-pocket binder.'),
+  ('Commander Decks', 'Pick a deck for game night',
+   'Catalogue the decks you own, plan your deck upgrades, and compare your decks by power, bracket, and strategy.  Print deck summary cards for easy deck comparisons at your table to help with drafting decks to play.',
+   'Open Commander Decks', 'commander.index', 'Three Commander deck summary cards with Deckadence power scores and brackets.'),
+  ('Chaos Draft', 'Draft through the ages', 'Build a draft from any era—or your own packs.', 'Start a draft', 'play_draft',
+   'A carousel of boosters selects a pack and opens it into three cards.'),
+  ('Play Momir', 'Expect the unexpected', 'Turn a land and mana into an unexpected creature.', 'Play Momir', 'play_momir',
+   'A land is discarded and a creature is revealed.'),
+  ('Custom Sets', 'Your world. Your cards.', 'Bring your own art and ideas together into a playable set.', 'Open Custom Sets', 'sets',
+   'Three custom cards spread into a fan.'),
+  ('Deck Roulette', 'Let fate choose', 'Choose colors and a format. Discover your next deck.', 'Spin the wheel', 'deck_roulette',
+   'Generated deck artwork spins under a pointer and settles on a deck.'),
+  ('Pack Simulator', 'One more pack', 'Open boosters and reveal what’s inside... just one more pack!', 'Open some packs', 'pack_simulator',
+   'A booster opens and reveals four different cards.'),
+  ('Deck Builder', 'Make every card count', 'Build a deck, test your ideas, and get ready to play.', 'Build a deck', 'deckbuilder_index',
+   'Distinct Second Darkness alternate cards form a deck in overlapping columns.'),
+  ('Draft Testing', 'Pick. Pass. Build.', 'Draft with simulated players, then build a deck from your picks.', 'Draft Simulator' if has_existing_campaigns else 'Setup a campaign', 'draft_testing_setup',
+   'Demonic Tutor moves from a two-row pack to your picks on the right. A second pack arrives with one fewer card; Cunning Rhetoric is picked, then the remaining cards dim.')
 ] %}
 <section id="homeSetup" class="home-setup" aria-labelledby="homeSetupTitle" hidden style="display:none">
   <div>
@@ -54,7 +67,7 @@
 </section>
 
 <section id="homeShowcase" aria-label="Explore Deckadence" aria-roledescription="carousel" {% if not card_database_ready %}hidden{% endif %}
-  data-assets-url="{{ url_for('static', filename='img/home/manifest.json', v='1') }}">
+  data-assets-url="{{ url_for('static', filename='img/home/manifest.json', v='2') }}">
   <div class="home-showcase-panel">
     <div class="home-showcase-copy">
       <div id="homeFeatureEyebrow" class="home-section-eyebrow">{{ features[0][1] }}</div>
@@ -65,12 +78,12 @@
       </div>
       <p id="homeMotionStatus" class="home-status-note" role="status"></p>
     </div>
-    <div class="showcase-scene" role="img" aria-label="A carousel of boosters selects a pack and opens it into three cards."></div>
+    <div class="showcase-scene" role="img" aria-label="{{ features[0][5] }}"></div>
   </div>
   <div class="home-feature-controls">
     <nav class="home-feature-tabs" aria-label="Choose a feature">
-      {% for title, eyebrow, description, action, endpoint in features %}
-      <a href="{{ url_for(endpoint) }}" data-feature="{{ loop.index0 }}"
+      {% for title, eyebrow, description, action, endpoint, art_label in features %}
+      <a href="{{ url_for(endpoint) }}" data-feature="{{ loop.index0 }}" data-scene="{{ endpoint }}" data-art-label="{{ art_label }}"
         data-eyebrow="{{ eyebrow }}" data-description="{{ description }}" data-action-label="{{ action }}">{{ title }}</a>
       {% endfor %}
     </nav>

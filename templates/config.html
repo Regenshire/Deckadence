@@ -14,7 +14,7 @@
 >
 <link
     rel="stylesheet"
-    href="{{ url_for('static', filename='css/config.css', v='scanner-database-2') }}"
+    href="{{ url_for('static', filename='css/config.css', v='chaos-sounds-1') }}"
 >
 
 {% endblock %}
@@ -511,15 +511,6 @@
                     </label>
 
                     <label class="toggle-row settings-field">
-                        <span>Sound On/Off</span>
-                        <input
-                            type="checkbox"
-                            name="sound_enabled"
-                            {% if config.get("sound_enabled", "1") == "1" %}checked{% endif %}
-                        >
-                    </label>
-
-                    <label class="toggle-row settings-field">
                         <span>Display Pack Prices</span>
                         <input
                             type="checkbox"
@@ -549,6 +540,8 @@
                 </div>
             </div>
         </div>
+
+        {% include "_chaos_sound_settings.html" %}
 
         <div id="section_momir_print_settings" class="page-panel collapsible-panel {% if section_defaults.get('momir_print_settings') == '1' %}is-open{% endif %}" data-section="momir_print_settings">
             <button type="button" class="collapsible-header">
@@ -2451,7 +2444,9 @@
 {% endblock %}
 
 {% block page_scripts_before_app %}
-<script src="{{ url_for('static', filename='js/config.js', v='scanner-database-2') }}"></script>
+{% include "_chaos_sound_scripts.html" %}
+<script src="{{ url_for('static', filename='js/chaos_sound_settings.js', v='1') }}"></script>
+<script src="{{ url_for('static', filename='js/config.js', v='chaos-sounds-1') }}"></script>
 <script src="{{ url_for('static', filename='commander/scoring.js', v='key-settings-1') }}"></script>
 {% endblock %}
 

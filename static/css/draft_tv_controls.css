@@ -1,0 +1,110 @@
+/* The cast control uses the same theme, size and hover state as History. */
+#draftTvButton, #draftLayoutButton, #draftMusicButton {position:relative; padding:0; cursor:pointer}
+#chaosDraftScreen :is(#draftLayoutButton, #draftMusicButton)[aria-pressed="true"] {
+  color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent);
+}
+#chaosDraftSpinner {position:relative; container-type:inline-size}
+#chaosDraftSpinner #tvStage {
+  --vw:1cqw; width:100%; height:auto; margin:0; padding:0; border:0;
+}
+#chaosDraftScreen:not(.draft-tv-layout) #tvStage.idle,
+#chaosDraftScreen:not(.draft-tv-layout) #tvStage .rc-top,
+#chaosDraftSpinner #tvStage:not(.idle):not(.returning) + .chaos-draft-spinner-window {display:none}
+/* Reveal the real spin button behind the outgoing pack, even when the two
+   views have different heights. The TV-style layout keeps its header shade. */
+html[data-theme] #chaosDraftScreen #chaosDraftSpinner.returning {isolation:isolate; overflow:hidden; background:var(--panel-2)}
+#chaosDraftSpinner #tvStage.returning {background:transparent; overflow:visible}
+#chaosDraftScreen:not(.draft-tv-layout) #tvStage.returning::before {display:none}
+#chaosDraftSpinner.returning .chaos-draft-spinner-window {
+  position:absolute; inset:0; z-index:-1; pointer-events:none;
+}
+html[data-theme] #chaosDraftScreen.draft-tv-layout #chaosDraftSpinner.returning .chaos-draft-spinner-window {
+  height:56.25cqw; min-height:0; padding:0;
+  background:var(--panel-2) url("../img/themes/roulette-foil.svg") center/100% 100% no-repeat;
+}
+#chaosDraftSpinner.returning #chaosDraftIdleCta {transition:none}
+#chaosDraftSpinner.returning #chaosSpinButton {opacity:1}
+/* Keep the toolbar and footer in normal mode. Fit the same scene to a shorter window. */
+#chaosDraftScreen:not(.draft-tv-layout) #tvStage {
+  --vw:min(1cqw,max(8.36px,.72cqw)); --header-gap:0%;
+  height:calc(56.25 * var(--vw));
+}
+#chaosDraftSpinner #tvStage :is(.rc-hero,.rc-pack) {width:calc(32.42 * var(--vw))}
+#chaosDraftScreen.draft-tv-layout .campaign-draft-stage {overflow:hidden}
+#chaosDraftScreen.draft-tv-layout .campaign-stage-footer {display:none}
+html[data-theme] #chaosDraftScreen.draft-tv-layout .campaign-draft-stage .chaos-draft-header-panel {
+  padding:12px 18px;
+}
+html[data-theme] #chaosDraftScreen.draft-tv-layout #tvStage.idle:not([hidden]) + .chaos-draft-spinner-window {
+  position:absolute; inset:0; height:100%; min-height:0; padding:0; background:transparent;
+}
+#chaosDraftScreen.draft-tv-layout #chaosDraftIdleCta {padding:9% 0 6%}
+#chaosDraftScreen.draft-tv-layout #chaosSpinButton {height:100%; width:auto; max-width:100%}
+/* Move the cards below the pack on narrow controllers. */
+@container (max-width:680px) {
+  #chaosDraftSpinner #tvStage:has(.rc-highlights:not([hidden])) {
+    overflow:visible; margin-bottom:clamp(244px,60cqw,320px);
+  }
+  #chaosDraftSpinner #tvStage .rc-highlights {
+    position:absolute; grid-row:auto; top:100%; left:0; width:100%; height:clamp(244px,60cqw,320px);
+    background:#080b16; padding:12px 6px; gap:0; align-items:stretch;
+  }
+  #chaosDraftSpinner #tvStage.returning .rc-highlights {background:rgba(8,11,22,var(--scene))}
+  #chaosDraftSpinner #tvStage .rc-pull {width:50%; font-size:13px; padding:0 4px; gap:7px}
+  #chaosDraftSpinner #tvStage .rc-pull strong {font-size:10px; letter-spacing:.07em}
+  #chaosDraftSpinner #tvStage .rc-card {height:70%; width:auto}
+  #chaosDraftSpinner #tvStage .rc-price {font-size:clamp(23px,5cqw,30px)}
+  #chaosDraftSpinner #tvStage .rc-highlights:not([hidden]) ~ .rc-caption h2 {font-size:5cqw}
+  #chaosDraftSpinner #tvStage .rc-kicker, #chaosDraftSpinner #tvStage .rc-sub {font-size:2cqw}
+  #chaosDraftSpinner #tvStage.rolling .rc-caption h2 {font-size:4.4cqw}
+}
+@media (min-width:1101px) {
+  #chaosDraftScreen.draft-tv-layout .campaign-current-player-card,
+  #chaosDraftScreen.draft-tv-layout .chaos-draft-header-copy {display:none}
+  #chaosDraftScreen.draft-tv-layout :is(.campaign-chaos-toolbar,.chaos-draft-header-layout) {display:flex;justify-content:center}
+}
+#draftTvButton[aria-pressed="true"]::after {
+  content:""; position:absolute; top:4px; right:4px; width:5px; height:5px;
+  background:currentColor; border-radius:50%;
+}
+#chaosDraftScreen.basic-chaos-screen .chaos-draft-top-actions {gap:12px; align-items:center}
+#draftTvDialog {
+  width:min(480px,94vw); max-height:92vh; padding:0; border:1px solid var(--border);
+  border-radius:18px; background:var(--panel); color:var(--text);
+  box-shadow:0 16px 64px #0006; font: 15px/1.45 Arial,sans-serif;
+}
+#draftTvDialog::backdrop {background:rgba(5,8,15,.7)}
+#draftTvDialog header, .draft-tv-entry, .draft-tv-local {
+  display:flex; gap:14px; align-items:center; justify-content:space-between;
+}
+#draftTvDialog header {padding:14px 20px; border-bottom:1px solid var(--border)}
+#draftTvDialog header > i {font-size:22px; color:var(--muted)}
+#draftTvDialog h2 {font-size:20px; margin:0 auto 0 0}
+#draftTvDialog h3 {font-size:16px; margin:0}
+#draftTvDialog > div {padding:22px}
+#draftTvDialog p {color:var(--muted); margin:6px 0 16px}
+#draftTvDialog code, #draftTvCode {
+  display:block; padding:10px 12px; background:var(--bg); color:var(--text); border:1px solid var(--border);
+  border-radius:9px; font:600 16px/1.4 monospace; overflow-wrap:anywhere;
+}
+#draftTvCode {font-size:22px; text-align:center; letter-spacing:.26em; min-width:0; flex:1; padding:6px}
+#draftTvDialog label {font-weight:700; display:block; margin-bottom:7px}
+#draftTvDialog .action-button {min-height:44px; min-width:0; width:auto; gap:8px; padding:10px 16px; font-size:15px; white-space:nowrap}
+#draftTvDialog .draft-tv-local {border-top:1px solid var(--border); margin-top:22px; padding-top:18px}
+#draftTvDialog .draft-tv-local p {font-size:14px; margin-bottom:0}
+#draftTvDialog #draftTvError:not(:empty) {padding:0 22px 18px; color:var(--text); margin:0}
+#draftTvDialog #draftTvError:empty {display:none}
+@media (max-width:460px) {
+  .draft-tv-local {flex-wrap:wrap}
+  html[data-theme] #chaosDraftScreen.basic-chaos-screen .chaos-draft-header-copy {display:none}
+  html[data-theme] #chaosDraftScreen.basic-chaos-screen .chaos-draft-top-actions {width:100%;justify-content:space-between}
+}
+/* Keep Next Pack and Next Player together below the icons on narrow phones. */
+@media (min-width:486px) and (max-width:700px) {
+  html[data-theme] #chaosDraftScreen .campaign-top-actions-row #chaosNextButton {gap:5px; white-space:nowrap; padding:6px}
+}
+@media (max-width:485px) {
+  html[data-theme] #chaosDraftScreen .campaign-icon-actions {grid-column:1 / -1; justify-content:space-between}
+  html[data-theme] #chaosDraftScreen .campaign-top-actions-row #chaosNextButton {grid-column:1 / 4; grid-row:3; width:100%; max-width:none}
+  html[data-theme] #chaosDraftScreen #chaosNextPlayerButton {grid-row:3}
+}

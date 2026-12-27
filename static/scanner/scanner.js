@@ -369,6 +369,8 @@ function settings() {
     <h3>New captures</h3><p>Existing scans keep their current settings.</p>
     ${fields(defaults,true)}
     <p class="hint">Auto reads the printed star or dot. If the mark is unclear, it uses the binder’s default finish.</p>
+    <label class="tick"><input type="checkbox" name="multiple" ${cam.multiple?"checked":""}> Multiple Cards in a Row</label>
+    <p class="hint">With Auto scan on, slide the next card over the last and pause briefly. Works with the webcam and live phone camera.</p>
     <label class="tick"><input type="checkbox" name="compareArt" ${compareArt?"checked":""}> Match corrections within this batch</label>
     <p class="hint">Matches are ready to add. You can change any card before finishing.</p>
     <p id="readerState" class="hint" role="status">${E(readerState)}</p>
@@ -1007,6 +1009,7 @@ sheet.addEventListener("submit",e=>{
   if(form.id==="config") {
     Object.assign(defaults,properties(form));
     compareArt=form.elements.compareArt.checked;
+    cam.setMultiple(form.elements.multiple.checked);
     if(form.elements.scanSound) sounds.configure(form.elements.scanSound.checked,form.elements.scanVolume.valueAsNumber);
     refreshRepeats();
     if(!compareArt) for(const row of batch) if(!row.learning) delete row.appearance;
@@ -1059,7 +1062,7 @@ function phoneLatest() {
   const top=head(), r=!cam.binder && top?.phoneBatch===phoneBatch?top:null;
   const q=pricing&&quoteFor(r);
   return {batchValue,wishValue,wanted:r?.status==="Wish list",each:q?prices.priceText(q):"",vendor:q?.vendor||"",tier:q?prices.tier(q.cents):0,
-    binder:cam.binder,reading:binderScan.busy(),one:binderScan.one,visible:!!page && binderScan.visiblePage===page,
+    binder:cam.binder,multiple:cam.multiple,reading:binderScan.busy(),one:binderScan.one,visible:!!page && binderScan.visiblePage===page,
     issue:cam.binder && binderScan.pageIssue?.phoneBatch===phoneBatch?binderScan.pageIssue:null,
     page:mobilePage?{number:page.number,...binderScan.summary(page),marks:binderScan.marks(page),
       pockets:binderScan.rowsFor(page).map(row=>({slot:row.slot,name:(row.card||row.evidence==="title_only")?title(row):"",code:row.card?.code||"",

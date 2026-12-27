@@ -1,0 +1,39 @@
+<div id="section_chaos_sounds" class="page-panel collapsible-panel {% if section_defaults.get('chaos_sounds') == '1' %}is-open{% endif %}" data-section="chaos_sounds">
+    <button type="button" class="collapsible-header">
+        <span>Chaos Draft Sounds</span>
+        <span class="collapsible-chevron">▾</span>
+    </button>
+    <div class="collapsible-body">
+        <label class="toggle-row settings-field">
+            <span>Sound On/Off</span>
+            <input type="checkbox" name="sound_enabled" {% if config.get("sound_enabled", "1") == "1" %}checked{% endif %}>
+        </label>
+        {% set descriptions = {
+            'crystal_harp': 'Harp glissando, sparkling ticks and low horns.',
+            'pixelated': 'Coin sounds, pixel skips and arcade fanfares.',
+            'wheel_of_fortune': 'Plunger release, rolling bearings and a score bell.',
+            'classic': 'The original spin, mechanical ticks and brass fanfares.'
+        } %}
+        <div class="chaos-sound-profiles" role="radiogroup" aria-label="Sound profile">
+            {% for value, label in chaos_sound_profiles.items() %}
+                <label class="chaos-sound-option">
+                    <input type="radio" name="chaos_sound_profile" value="{{ value }}" {% if value == chaos_sound_profile %}checked{% endif %}>
+                    <span>
+                        <strong>{{ label }}</strong>
+                        {% if value == default_chaos_sound_profile %}<small>Default</small>{% endif %}
+                        <span>{{ descriptions[value] }}</span>
+                    </span>
+                </label>
+            {% endfor %}
+        </div>
+        <div class="chaos-sound-preview">
+            <button type="button" class="action-button secondary-button" data-preview="spin">
+                <i class="fa-solid fa-play" aria-hidden="true"></i> <span>Preview spin</span>
+            </button>
+            <button type="button" class="action-button secondary-button" data-preview="jackpot">
+                <i class="fa-solid fa-play" aria-hidden="true"></i> <span>Jackpot fanfare</span>
+            </button>
+            <span role="status"></span>
+        </div>
+    </div>
+</div>

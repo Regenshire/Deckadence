@@ -1,0 +1,17 @@
+{% if sound_enabled and draft_music_available() %}
+<button type="button" id="draftMusicButton" class="campaign-icon-button"
+        aria-label="Background music on this device" aria-pressed="false"
+        data-music-url="{{ url_for('draft_tv.draft_music') }}">
+  <i class="fa-solid fa-music" aria-hidden="true"></i>
+</button>
+{% endif %}
+<button type="button" id="draftLayoutButton" class="campaign-icon-button"
+        title="Use TV layout on this device" aria-label="TV layout on this device"
+        aria-pressed="false" aria-controls="chaosDraftSpinner">
+  <i class="fa-solid fa-tv" aria-hidden="true"></i>
+</button>
+<button type="button" id="draftTvButton" class="campaign-icon-button"
+        title="Broadcast to TV" aria-label="Broadcast to TV"
+        aria-haspopup="dialog" aria-controls="draftTvDialog">
+  <i class="fa-brands fa-chromecast" aria-hidden="true"></i>
+</button>

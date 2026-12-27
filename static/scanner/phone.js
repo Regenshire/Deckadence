@@ -142,6 +142,7 @@ function display(record) {
     cam.retryPage(record.issue.reason==="empty"?1300:2200);
   }
   last=record||{};
+  cam.setMultiple(!!last.multiple);
   if(cam.binder!==!!last.binder) {
     cam.setBinder(!!last.binder);
     clearPhoto();

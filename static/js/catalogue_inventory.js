@@ -105,17 +105,25 @@ async function load(){
   for(const [id,uid,qty,status,finish,binder,tags,order,assign] of data.rows)
     lots.set(id,{id,uid,qty,status,quality:data.qualities?.[id]||"NM",finish:finish||byID.get(uid)?.implicitFinish||0,binder,tags,order,assign,unavailable:0,setAssign:{},...data.reservations?.[id]});
 }
-async function commit(changes,label,nextBinders=binders,add=false,scanReceipt){
+async function commit(changes,label,nextBinders=binders,add=false,scanReceipt,restore=false){
   if(busy)throw Error("Wait for the current edit to finish.");
   busy=true;
   try{
     const input=Object.fromEntries(changes);
-    const data=await api(base+"/change",{revision,binders:nextBinders,changes:input,add,scanReceipt});
+    const data=await api(base+"/change",{revision,binders:nextBinders,changes:input,add,scanReceipt,undo:restore});
     if(scanReceipt)scanReceipts.add(scanReceipt.token);
     // Undo captures one previous row per actual destination, including a
     // batch with several scans of the same printing.
     if(data.quantities)changes=Object.entries(data.quantities).map(([id,qty])=>
       [id,{...(lots.get(id)||input[id]),qty}]);
+    // A move may change an unselected destination and retire several source rows.
+    // Record both sides before modifying lots so Undo can restore the exact split.
+    if(data.moveUpdates){
+      for(const [id,patch] of Object.entries(data.moveUpdates)){
+        input[id]=patch?{...(input[id]||lots.get(id)),...patch}:null;
+      }
+      changes=Object.entries(input);
+    }
     const before={label,binders,rows:changes.map(([id])=>[id,lots.get(id)||null])};
     register(data.cards);
     for(const [id,entry] of changes){
@@ -132,7 +140,7 @@ async function commit(changes,label,nextBinders=binders,add=false,scanReceipt){
 }
 async function revert(){
   if(!undo)return;
-  await commit(undo.rows,"Undo",undo.binders);
+  await commit(undo.rows,"Undo",undo.binders,false,undefined,true);
   undo=null;
 }
 function switched(data){
@@ -289,8 +297,14 @@ function results({scope,id,filters,q,sort}){
     return window.DeckadenceCardSorting.compare(mode,a,b);
   };
   const count=l=>amount(l,scope,id);
-  return out.sort((a,b)=>(sort==="qty"?count(b)-count(a):sort==="recent"?0:
-    compare(sort,byID.get(a.uid),byID.get(b.uid))) || b.order-a.order);
+  const compareEntries=(a,b)=>{
+    if(sort==="recent")return 0;
+    if(sort==="qty"||sort==="qtyAsc")return (count(a)-count(b))*(sort==="qtyAsc"?1:-1);
+    if(sort==="status"||sort==="status-desc")
+      return alphabetical.compare(statuses[a.status],statuses[b.status])*(sort==="status"?1:-1);
+    return compare(sort,byID.get(a.uid),byID.get(b.uid));
+  };
+  return out.sort((a,b)=>compareEntries(a,b)||b.order-a.order);
 }
 // Binder preferences seed new entries only. Moving or editing a lot preserves its values.
 function defaultsFor(binder,tags=[],status=0){

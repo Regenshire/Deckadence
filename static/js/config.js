@@ -87,6 +87,7 @@ function initializePackDownloader() {
         {
           front: "Front-facing original",
           reconstructed: "Pack image corrected to face forward",
+          cutout: "Product photo · Background removed",
           created: "Pack image created from set images",
           label: "Created with era-based design",
           product: "Downloaded product image",
@@ -851,6 +852,9 @@ function initializeSettingsConsole() {
       description:
         "Chaos Draft-specific exports, pack tracking, pricing, and draft output behavior.",
     },
+    chaos_sounds: {
+      description: "Choose and preview a sound profile for Basic and Campaign spins on your device and TV.",
+    },
     momir_modes: {
       description: "Choose the active Momir-style random card mode.",
     },
@@ -944,7 +948,7 @@ function initializeSettingsConsole() {
       description:
         "Configure the Draft play experience and Chaos Draft-specific behavior.",
       iconClass: "fa-solid fa-shuffle",
-      sections: ["draft_modes", "chaos_print_settings"],
+      sections: ["draft_modes", "chaos_print_settings", "chaos_sounds"],
       parent: "form",
     },
     {

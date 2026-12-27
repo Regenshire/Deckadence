@@ -12,8 +12,14 @@ from cutter_templates import CutterCanvas
 
 
 MARGIN = 9 * mm
-TITLE = "Collection Helper"
-HEADERS = ("Set / #", "Card", "Rarity", "Finish", "Have", "Need", "Each")
+TITLES = {"checklist": "Collection Helper", "looking": "I am Looking For"}
+
+
+def checklist_title(data):
+    sheet = data.get("sheet", "checklist")
+    if sheet not in ("checklist", "looking"):
+        raise ValueError("Unknown checklist format.")
+    return TITLES[sheet]
 
 
 @lru_cache(maxsize=2)
@@ -53,7 +59,12 @@ def build_checklist(data, services):
     rows = data.get("rows")
     if not isinstance(rows, list) or not rows:
         raise ValueError("Run Collection Helper to find cards to print.")
-    if not all(isinstance(data.get(key), str) for key in ("sets", "filters", "summary")):
+    title = checklist_title(data)
+    looking = data.get("sheet") == "looking"
+    # The shop sheet uses a smaller payload. Never render the private checklist
+    # summary, price filters, binder name or copy target on this sheet.
+    details = ("sets",) if looking else ("sets", "filters", "summary")
+    if not all(isinstance(data.get(key), str) for key in details):
         raise ValueError("Missing checklist details.")
 
     # A card or label template must never shrink the checklist to a slot.
@@ -61,14 +72,20 @@ def build_checklist(data, services):
     version = services["resolve_pdf_print_settings"]()["pdf_version"]
     output = BytesIO()
     pdf = CutterCanvas(output, pagesize=(width, height), pdfVersion=tuple(map(int, version.split("."))))
-    pdf.setTitle("Deckadence — Collection Helper")
+    pdf.setTitle(f"Deckadence — {title}")
     pdf.setAuthor("Deckadence")
     normal, bold = (_font(services["load_title_card_font"], weight) for weight in (False, True))
     left, right = MARGIN, width - MARGIN
     span = right - left
     bottom = MARGIN + 20
     # Anchors follow the checkbox, then reserve fixed-width numeric columns.
-    starts = (left + 19, left + 85, right - 269, right - 211, right - 123, right - 91, right - 58)
+    headers = ("Set / #", "Card", "Rarity", "Finish")
+    if looking:
+        headers += ("Need",)
+        starts = (left + 19, left + 97, right - 207, right - 143, right - 45)
+    else:
+        headers += ("Have", "Need", "Each")
+        starts = (left + 19, left + 85, right - 269, right - 211, right - 123, right - 91, right - 58)
     ends = (*starts[1:], right)
 
     def line(y, shade):
@@ -77,9 +94,9 @@ def build_checklist(data, services):
         pdf.line(left, y, right, y)
 
     def cell(i, text, y):
-        if i in (4, 5):
+        if headers[i] in ("Have", "Need"):
             pdf.drawCentredString((starts[i] + ends[i]) / 2, y, text)
-        elif i == 6:
+        elif headers[i] == "Each":
             pdf.drawRightString(right - 3, y, text)
         else:
             pdf.drawString(starts[i], y, text)
@@ -89,7 +106,7 @@ def build_checklist(data, services):
         size = 16 if pdf.getPageNumber() == 1 else 11
         pdf.setFillGray(.08)
         pdf.setFont(bold, size)
-        pdf.drawString(left, top - size, TITLE)
+        pdf.drawString(left, top - size, title)
         pdf.setFont(bold, 10)
         pdf.drawRightString(right, top - size, "Deckadence")
         line(top - size - 7, .17)
@@ -105,13 +122,14 @@ def build_checklist(data, services):
         pdf.rect(left, y - 19, span, 19, stroke=0, fill=1)
         pdf.setFillGray(.12)
         pdf.setFont(bold, 8.5)
-        for i, label in enumerate(HEADERS):
+        for i, label in enumerate(headers):
             cell(i, label, y - 12.5)
         line(y - 19, .57)
         return y - 19
 
     y = page_heading()
-    for key, font, size in (("sets", bold, 10), ("filters", normal, 9), ("summary", normal, 9)):
+    for key in details:
+        font, size = (bold, 10) if key == "sets" else (normal, 9)
         for text in _lines(data[key], font, size, span):
             if y < bottom + 15:
                 pdf.showPage()
@@ -127,13 +145,13 @@ def build_checklist(data, services):
     y = table_heading(y - 3)
 
     for row in rows:
-        if not isinstance(row, list) or len(row) != 8 or not all(isinstance(value, str) for value in row):
+        if not isinstance(row, list) or len(row) != len(headers) + 1 or not all(isinstance(value, str) for value in row):
             raise ValueError("Invalid checklist row.")
-        number, name, alias, rarity, finish, have, need, price = row
+        number, name, alias, rarity, finish, *amounts = row
         cells = []
-        for i, value in enumerate((number, name, rarity, finish, have, need, price)):
-            font = bold if i == 5 else normal
-            size = 9 if i in (1, 5, 6) else 8.5
+        for i, value in enumerate((number, name, rarity, finish, *amounts)):
+            font = bold if headers[i] == "Need" else normal
+            size = 9 if headers[i] in ("Card", "Need", "Each") else 8.5
             space = ends[i] - starts[i] - 6
             parts = [(font, size, text) for text in _lines(value, font, size, space)]
             if i == 1 and alias:

@@ -90,6 +90,14 @@ def _sets(db):
             db.execute("SELECT set_code, set_name, set_type, local_icon_svg_path FROM sets WHERE set_code <> ''")}
 
 
+def _assignments(db, decks):
+    assigned = {}
+    for key, deck, qty in db.execute("SELECT entry_id,deck_id,quantity FROM catalogue_assignments"):
+        if str(deck) in decks:
+            assigned.setdefault(key, {})[str(deck)] = qty
+    return assigned
+
+
 def _reservations(db):
     result = {}
     for key, code, count in db.execute("SELECT entry_id, set_code, quantity FROM catalogue_reservations"):
@@ -166,10 +174,7 @@ def snapshot():
         db.execute("BEGIN")
         state = db.execute("SELECT * FROM catalogue_state").fetchone()
         decks = _decks(db)
-        assigned = {}
-        for key, deck, qty in db.execute("SELECT entry_id,deck_id,quantity FROM catalogue_assignments"):
-            if str(deck) in decks:
-                assigned.setdefault(key, {})[str(deck)] = qty
+        assigned = _assignments(db, decks)
         rows = [[key, uid, qty, status, finish, binder, json.loads(tags), position, assigned.get(key, {})]
                 for key, uid, qty, status, finish, binder, tags, position in db.execute("""
                     SELECT entry_id,card_uuid,quantity,status,finish,binder,tags,position
@@ -239,29 +244,21 @@ def _scope(db, row):
     return scope
 
 
-def _add_copies(db, changes, decks, binders, destinations):
-    """Match normal additions against inventory inside the revision-checked write."""
-    def identity(uid, status, finish, binder, tags, quality):
-        return uid, status, finish or implicit.get(uid, 0), binder, quality, tuple(sorted(tag.casefold() for tag in tags))
+def _copy_key(uid, status, finish, binder, tags, quality, implicit):
+    return (uid, status, finish or implicit.get(uid, 0), binder, quality,
+            tuple(sorted(tag.casefold() for tag in tags)))
 
-    for key, row in changes.items():
-        if not re.fullmatch("[0-9a-f]{32}", key):
-            raise ValueError("Invalid entry.")
-        held = _validate(row, key, decks, binders, destinations, {})
-        if row.get("splitFrom") or row["assign"] or held:
-            raise ValueError("Add new copies before assigning them.")
-    if db.execute("SELECT 1 FROM catalogue_entries WHERE entry_id IN "
-                  "(SELECT value FROM json_each(?)) LIMIT 1", (json.dumps(list(changes)),)).fetchone():
-        raise StaleCatalogue("This addition was already saved. Reload the catalogue.")
 
-    # Only active proxy artwork distinguishes otherwise identical additions.
-    printings = list({row["uid"] for row in changes.values()})
+def _implicit_finishes(db, printings):
     finishes = printing_finishes()
-    implicit = {uid: automatic_finish(finishes, sid, surge) for uid, sid, surge in db.execute("""
+    return {uid: automatic_finish(finishes, sid, surge) for uid, sid, surge in db.execute("""
         SELECT card_uuid, scryfall_id, instr(promo_types_json, '"surgefoil"')>0
         FROM chaos_cards WHERE card_uuid IN (SELECT value FROM json_each(?))
     """, (json.dumps(printings),))}
-    stock = {}
+
+
+def _stock(db, printings, implicit):
+    """Eligible lots in stable order. Keep custom proxy artwork on its own entry."""
     for key, uid, status, finish, binder, tags, qty, quality in db.execute("""
         SELECT e.entry_id,e.card_uuid,e.status,e.finish,e.binder,e.tags,e.quantity,e.quality
         FROM catalogue_entries e
@@ -273,11 +270,71 @@ def _add_copies(db, changes, decks, binders, destinations):
                 AND a.card_uuid=e.card_uuid AND a.is_enabled=1))
         ORDER BY e.position
     """, (json.dumps(printings),)):
-        stock.setdefault(identity(uid, status, finish, binder, json.loads(tags), quality), (key, qty))
+        yield key, qty, _copy_key(uid, status, finish, binder, json.loads(tags), quality, implicit)
+
+
+def _merge_moved_copies(db, moved, revision, decks):
+    """Consolidate incoming lots only. Existing deliberate splits stay separate."""
+    printings = list(set(moved.values()))
+    implicit = _implicit_finishes(db, printings)
+    destinations, incoming, updates = {}, [], {}
+    for key, qty, match in _stock(db, printings, implicit):
+        if key in moved:
+            incoming.append((key, qty, match))
+        else:
+            destinations.setdefault(match, (key, qty))
+
+    for source, qty, match in incoming:
+        target, count = destinations.get(match, (source, 0))
+        if not count or count + qty > 9999:
+            destinations[match] = source, qty
+            continue
+        # The source has already passed normal validation. Move all its holds,
+        # including unavailable copies (the empty set code), into the survivor.
+        for table, column in (("catalogue_assignments", "deck_id"), ("catalogue_reservations", "set_code")):
+            db.execute(f"""
+                INSERT INTO {table}(entry_id,{column},quantity)
+                SELECT ?,{column},quantity FROM {table} WHERE entry_id=?
+                ON CONFLICT(entry_id,{column}) DO UPDATE SET quantity=quantity+excluded.quantity
+            """, (target, source))
+            db.execute(f"DELETE FROM {table} WHERE entry_id=?", (source,))
+        db.execute("UPDATE catalogue_entries SET quantity=? WHERE entry_id=?", (count + qty, target))
+        db.execute("UPDATE catalogue_entries SET removed=? WHERE entry_id=?", (revision + 1, source))
+        destinations[match] = target, count + qty
+        updates[source] = None
+        updates[target] = {"qty": count + qty}
+
+    if updates:
+        assigned, reserved = _assignments(db, decks), _reservations(db)
+        for key, patch in updates.items():
+            if patch is not None:
+                patch.update(assign=assigned.get(key, {}), setAssign={}, unavailable=0)
+                patch.update(reserved.get(key, {}))
+    return updates
+
+
+def _add_copies(db, changes, decks, binders, destinations):
+    """Match normal additions against inventory inside the revision-checked write."""
+    for key, row in changes.items():
+        if not re.fullmatch("[0-9a-f]{32}", key):
+            raise ValueError("Invalid entry.")
+        held = _validate(row, key, decks, binders, destinations, {})
+        if row.get("splitFrom") or row["assign"] or held:
+            raise ValueError("Add new copies before assigning them.")
+    if db.execute("SELECT 1 FROM catalogue_entries WHERE entry_id IN "
+                  "(SELECT value FROM json_each(?)) LIMIT 1", (json.dumps(list(changes)),)).fetchone():
+        raise StaleCatalogue("This addition was already saved. Reload the catalogue.")
+
+    printings = list({row["uid"] for row in changes.values()})
+    implicit = _implicit_finishes(db, printings)
+    stock = {}
+    for key, qty, match in _stock(db, printings, implicit):
+        stock.setdefault(match, (key, qty))
 
     fresh, targets, quantities = {}, {}, {}
     for source, row in changes.items():
-        match = identity(row["uid"], row["status"], row["finish"], row["binder"], row["tags"], row.get("quality", "NM"))
+        match = _copy_key(row["uid"], row["status"], row["finish"], row["binder"],
+                          row["tags"], row.get("quality", "NM"), implicit)
         key, qty = stock.get(match, (source, 0))
         if qty:
             total = min(9999, qty + row["qty"])
@@ -377,7 +434,7 @@ def change(payload):
         if payload.get("add") is True:
             changes, merged = _add_copies(db, changes, decks, binders, destinations)
         # An undo can resurrect only rows removed by the immediately previous transaction.
-        fresh, positions = set(), {}
+        fresh, positions, moved = set(), {}, {}
         for key, row in changes.items():
             if not re.fullmatch("[0-9a-f]{32}", key):
                 raise ValueError("Invalid entry.")
@@ -396,6 +453,8 @@ def change(payload):
                 if not db.execute("SELECT 1 FROM chaos_cards WHERE card_uuid=?", (row["uid"],)).fetchone():
                     raise ValueError("That printing is no longer in the card library.")
                 fresh.add(row["uid"])
+            elif not old["removed"] and old["binder"] != row["binder"]:
+                moved[key] = row["uid"]
             scope = old["alternate_image_scope_id"] if old else _scope(db, row)
             db.execute("""
                 INSERT INTO catalogue_entries(entry_id,card_uuid,quantity,status,finish,binder,tags,
@@ -411,6 +470,8 @@ def change(payload):
                            [(key, int(d), qty) for d, qty in row["assign"].items()])
             db.executemany("INSERT INTO catalogue_reservations VALUES (?,?,?)",
                            [(key, code, qty) for code, qty in held.items()])
+        if moved and payload.get("undo") is not True:
+            merged["moveUpdates"] = _merge_moved_copies(db, moved, revision, decks)
         db.execute("DELETE FROM catalogue_entries WHERE removed>0 AND removed<=?", (revision,))
         if db.execute("SELECT 1 FROM catalogue_entries WHERE removed=0 AND binder>=? LIMIT 1",
                       (len(binders),)).fetchone():

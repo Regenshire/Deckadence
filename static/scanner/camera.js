@@ -8,6 +8,17 @@ let generation=0, drag=null;
 let x=.5,y=.48,scale=.64;
 let positionX=.5,positionY=.5;
 let binder=false,readPage,cardPosition;
+let multiple=false,slideUntil=0,lastSampleTime=-1,settledFrames=0;
+const multipleKey="scanner.multipleCards";
+function setMultiple(enabled) {
+  if(multiple===enabled) return;
+  multiple=enabled;
+  if(!phone) {
+    try {localStorage.setItem(multipleKey,enabled?"1":"0");} catch {}
+  }
+  clearSpare();still=null;slideUntil=movingSince=0;
+  if(live()) {startWatching();instructions();}
+}
 function setBinder(on) {
   if(binder===on) return;
   if(adjusting) align(false);
@@ -62,6 +73,9 @@ const track=()=>stream?.getVideoTracks()[0];
 const live=()=>track()?.readyState==="live";
 function init(ui) {
   phone=!!ui.phone;
+  if(!phone) {
+    try {multiple=localStorage.getItem(multipleKey)==="1";} catch {}
+  }
   readPage=ui.readPage;
   canWatch=ui.canWatch||(()=>true);
   ({$,cue,controls,capture,recognize,canScan,toast,source}=ui);
@@ -167,6 +181,7 @@ let still,stableAt=0,previous,accepted,emptyAt=0,lastName="",lastRowId,watchTime
 function sample() {
   const params=projection(), height=guide.getBoundingClientRect().height;
   if(!height || !params.w || !params.h || !video.videoWidth) return null;
+  sampleContext.imageSmoothingQuality=multiple && !binder?"medium":"low";
   drawArea(sampler,params,x,y,binder?guide.getBoundingClientRect().width:height*672/936,height);
   const pixels=sampleContext.getImageData(0,0,48,66).data;
   // The middle of the guide stays useful with a brightly patterned desk.
@@ -177,13 +192,91 @@ function sample() {
     const light=(pixels[i]*2+pixels[i+1]*5+pixels[i+2])>>3;
     values[n++]=light;sum+=light;squares+=light*light;
   }
-  return {values,contrast:Math.sqrt(Math.max(0,squares/n-(sum/n)**2))};
+  return {values,contrast:Math.sqrt(Math.max(0,squares/n-(sum/n)**2)),
+    grid:multiple && !binder?motionGrid(pixels):null};
 }
 function difference(a,b) {
   if(!a || !b) return 255;
   let total=0;
   for(let i=0;i<a.values.length;i++) total+=Math.abs(a.values[i]-b.values[i]);
   return total/a.values.length;
+}
+// Single-card sequences use a 6 by 9 grid inside the guide. Keep only the
+// current and reference thumbnails, even while the phone is sending a photo.
+function motionGrid(pixels) {
+  const light=new Uint8Array(48*66),tiles=[];
+  let mean=0,red=0,blue=0;
+  for(let i=0;i<light.length;i++) {
+    const p=i*4;
+    light[i]=(2*pixels[p]+5*pixels[p+1]+pixels[p+2])>>3;
+  }
+  for(let y=6;y<60;y+=6) for(let x=6;x<42;x+=6) {
+    let sum=0,squares=0,r=0,b=0;
+    for(let j=y;j<y+6;j++) for(let i=j*48+x;i<j*48+x+6;i++) {
+      const v=light[i];
+      sum+=v;squares+=v*v;
+      r+=pixels[4*i]-v;b+=pixels[4*i+2]-v;
+    }
+    mean+=sum;red+=r;blue+=b;
+    tiles.push({x,y,mean:sum/36,red:r/36,blue:b/36,texture:Math.sqrt(Math.max(0,squares/36-(sum/36)**2))});
+  }
+  const n=tiles.length*36;
+  return {light,tiles,mean:mean/n,red:red/n,blue:blue/n};
+}
+// Mean squared texture difference with the local brightness offset removed.
+function textureError(a,x,y,b,u,v) {
+  let sum=0,squares=0;
+  for(let j=0;j<6;j++) {
+    const left=(y+j)*48+x,right=(v+j)*48+u;
+    for(let i=0;i<6;i++) {
+      const d=a[left+i]-b[right+i];
+      sum+=d;squares+=d*d;
+    }
+  }
+  return squares/36-(sum/36)**2;
+}
+function motionBetween(a,b) {
+  const changed=[],fixed=[];
+  for(let i=0;i<a.tiles.length;i++) {
+    const t=a.tiles[i],s=b.tiles[i],{x,y}=t;
+    const error=textureError(a.light,x,y,b.light,x,y);
+    // Ignore global exposure/white balance steps, but notice different art
+    // even if its average brightness and the card's frame barely change.
+    const tint=Math.max(Math.abs(t.red-s.red-(a.red-b.red)),Math.abs(t.blue-s.blue-(a.blue-b.blue)));
+    if(error>Math.max(10,.58*Math.max(t.texture,s.texture))**2 ||
+       Math.abs(t.mean-s.mean-(a.mean-b.mean))>23 || tint>19) changed.push(t);
+    // A slide can change the average brightness of the whole guide. Judge
+    // the stationary part of the old card against its own earlier position.
+    if(t.texture>11 && error<(.45*t.texture)**2 && Math.abs(t.mean-s.mean)<35) fixed.push(t);
+  }
+  return {changed,fixed};
+}
+// In a slide of two identical prints, the same artwork is visible in two
+// places at once. Require several independent patches to agree on the shift.
+// This helps reject hands, reflections and small movements of a single card.
+function overlappingCopies(current,reference,{changed,fixed}) {
+  if(fixed.length<3 || changed.length<5) return false;
+  const votes=[];
+  for(const t of fixed) {
+    const {x,y}=t;
+    let best=(.70*t.texture)**2,match;
+    for(const tile of changed) {
+      if(tile.texture<9) continue;
+      for(let v=tile.y-3;v<tile.y+3;v++) for(let u=tile.x-3;u<tile.x+3;u++) {
+        const dx=u-x,dy=v-y;
+        if(dx*dx+dy*dy<9*9) continue;
+        const error=textureError(current.light,u,v,current.light,x,y);
+        if(error<best && textureError(reference.light,u,v,reference.light,x,y)>t.texture**2) {
+          best=error;match={dx,dy,x,y};
+        }
+      }
+    }
+    if(!match) continue;
+    const peers=votes.filter(p=>Math.abs(p.dx-match.dx)<=1 && Math.abs(p.dy-match.dy)<=1);
+    if(peers.length>=2 && peers.some(p=>Math.hypot(p.x-x,p.y-y)>=12)) return true;
+    votes.push(match);
+  }
+  return false;
 }
 // Check the whole guide, including outer pockets. A page turn must settle
 // before another photo can enter the reader. Ignore exposure changes.
@@ -253,7 +346,12 @@ async function takePage(current,auto) {
 }
 function resetObservation() {
   clearSpare();
-  readingFrame=null;still=previous=null;emptyAt=stableAt=retryAt=retries=movingSince=0;
+  readingFrame=null;still=previous=null;emptyAt=stableAt=retryAt=retries=movingSince=slideUntil=0;
+}
+function startWatching() {
+  clearInterval(watchTimer);
+  lastSampleTime=-1;
+  watchTimer=setInterval(watch,multiple && !binder?34:50);
 }
 function stopWatching() {
   clearInterval(watchTimer);resetObservation();lastName="";accepted=null;
@@ -261,24 +359,46 @@ function stopWatching() {
 }
 function watch() {
   if(!live() || connecting || paused || adjusting || manual || offline || document.hidden ||
-     video.readyState<2 || quick || !canScan() || (!binder && !canWatch())) return;
+     video.readyState<2 || quick || !canScan() || (!binder && !multiple && !canWatch())) return;
   try {
+    // Do not count a stalled phone stream as several stable frames.
+    if(multiple && !binder) {
+      const stamp=video.getVideoPlaybackQuality?.().totalVideoFrames || video.currentTime;
+      if(stamp===lastSampleTime) return;
+      lastSampleTime=stamp;
+    }
     const current=sample();
     if(!current) return;
     const now=performance.now();
     if(binder) return watchPage(current,now);
     if(current.contrast<7) {
+      if(multiple) {still=null;slideUntil=0;}
       clearSpare();
       emptyAt ||= now;
       if(now-emptyAt>=140 && (previous || still)) {
-        previous=still=accepted=null;lastName="";retryAt=retries=movingSince=0;
+        previous=still=accepted=null;lastName="";retryAt=retries=movingSince=slideUntil=0;
         instructions();
       }
       return;
     }
     emptyAt=0;
-    const same=difference(previous,current)<15;
-    if(same && (!retryAt || now<retryAt)) {
+    const available=!readingFrame && (!multiple || canWatch());
+    const delta=current.grid && previous?.grid?motionBetween(current.grid,previous.grid):null;
+    // A small shadow or a hand covering just part of the same card should
+    // not submit another photo. Look for the overlap before skipping it.
+    const same=delta?(delta.changed.length<7 || delta.fixed.length>=34):difference(previous,current)<15;
+    if(multiple && previous && !previous.grid && same) previous.grid=current.grid;
+    const moving=multiple?(!still || motionBetween(current.grid,still.grid).changed.length>2):difference(still,current)>9;
+    if(delta && moving && overlappingCopies(current.grid,previous.grid,delta)) {
+      slideUntil=now+1500;
+      clearSpare();still=null;
+      if(!movingSince && available) cue("wait","expand","Changing cards…");
+      movingSince ||= now;
+      return;
+    }
+    const swap=now<slideUntil;
+    if(same && !swap && (!retryAt || now<retryAt)) {
+      if(multiple) still=null;
       clearSpare();
       if(movingSince && !readingFrame) {
         if(lastName) cue("good","circle-check","Already scanned","Move to the next card");
@@ -287,9 +407,9 @@ function watch() {
       movingSince=0;
       return;
     }
-    if(difference(still,current)>9) {
+    if(moving) {
       clearSpare();
-      still=current;stableAt=now;
+      still=current;stableAt=now;settledFrames=1;
       movingSince ||= now;
       if(!readingFrame) {
         if(now-movingSince>1500) cue("warn","camera","Still moving","Hold steady or press Scan card.");
@@ -297,11 +417,20 @@ function watch() {
       }
       return;
     }
-    if(!readingFrame && !spare && now-stableAt>=60 && now-stableAt<130) {
+    if(multiple) {
+      // Preserve a settled swap during a slow read or phone acknowledgement.
+      if(swap && !available) slideUntil=now+1500;
+      if(++settledFrames<3) return;
+    }
+    if(available && !spare && now-stableAt>=60 && now-stableAt<130) {
       try {rememberFrame(current,now);} catch {clearSpare();}
     }
-    if(now-stableAt<130 || readingFrame) return;
-    const retry=!!retryAt && same;
+    if(now-stableAt<130 || !available) return;
+    // Both the desktop and phone readers use this lock to suppress a held
+    // printing. Release it for one verified physical swap, including retries.
+    if(swap) {lastName="";accepted=null;}
+    slideUntil=0;
+    const retry=!!retryAt && same && !swap;
     if(!retry) retries=0;
     previous=current;stableAt=now;retryAt=movingSince=0;
     readStill(current,retry);
@@ -341,7 +470,7 @@ async function readStill(current,retry) {
       retries++;
       // A patterned playmat will never be low contrast. Once two consecutive
       // frames agree the previous card has gone, allow another copy by name.
-      if(accepted && (result.empty || retries>=2) && difference(current,accepted)>32) {
+      if(accepted && (result.empty || (!multiple && retries>=2)) && difference(current,accepted)>32) {
         lastName="";accepted=null;
       }
       retryAt=performance.now()+(retries===1?320:retries===2?1400:5000);
@@ -432,7 +561,7 @@ async function start(device) {
     await video.play();
     if(id!==generation) return release(media);
     connecting=false;
-    clearInterval(watchTimer);watchTimer=setInterval(watch,50);
+    startWatching();
     layout();lens.connected();instructions();controls();
   } catch(e) {
     release(media);
@@ -554,7 +683,7 @@ async function take() {
   if(binder) return takePage(sample(),false);
   const id=generation;
   quick=true;
-  readingFrame=null;retryAt=movingSince=0;still=null;
+  readingFrame=null;retryAt=movingSince=slideUntil=0;still=null;
   try {
     try {previous=sample();} catch {previous=null;}
     const photo=await frame(1);
@@ -574,7 +703,7 @@ function action() {
 }
 function changeView() {
   if(!live()) return;
-  generation++;quick=false;resetObservation();controls();layout();instructions();
+  generation++;quick=false;resetObservation();startWatching();controls();layout();instructions();
 }
 function align(value) {
   lens.close();
@@ -588,7 +717,7 @@ function align(value) {
 }
 function pause(value) {
   clearSpare();
-  paused=value;
+  paused=value;slideUntil=0;
   if(!value) {
     still=null;
     if(!previous || lastName) instructions();
@@ -598,7 +727,8 @@ function setAutomatic(on) {
   manual=!on;
   resetObservation();instructions();controls();
 }
-return {init,start,stop,action,take,pause,align,setAutomatic,setBinder,markCards,
+return {init,start,stop,action,take,pause,align,setAutomatic,setBinder,markCards,setMultiple,
+  get multiple(){return multiple;},
   // A paired phone learns asynchronously that a page had no usable cards.
   retryPage(delay) {
     if(binder && !manual) {previous=still=null;retryAt=performance.now()+delay;}

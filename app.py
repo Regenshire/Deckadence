@@ -39,7 +39,7 @@ import time
 import traceback
 import zipfile
 import xml.etree.ElementTree as ET
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from contextlib import ExitStack, closing, nullcontext
 from functools import lru_cache, wraps
@@ -167,6 +167,8 @@ from settings import (
     CHAOS_PACK_TYPE_OPTIONS,
     CHAOS_DRAFT_EXPORT_FORMAT_OPTIONS,
     CHAOS_DRAFT_MODE_VALUES,
+    CHAOS_SOUND_PROFILES,
+    DEFAULT_CHAOS_SOUND_PROFILE,
     GAME_MODE_OPTIONS,
     MOMIR_DEFAULT_TOKEN_VARIANT_OPTIONS,
     MOMIR_MODE_VALUES,
@@ -200,6 +202,7 @@ from settings import (
     SUPPLEMENTAL_TYPE_KEYS,
     TYPE_FLAG_MAP,
     resolve_chaos_draft_mode_value,
+    resolve_chaos_sound_profile,
     resolve_momir_mode_value,
     resolve_scoped_print_config,
 )
@@ -3034,6 +3037,9 @@ def update_config_from_form(form_data):
     if submitted_chaos_draft_mode not in CHAOS_DRAFT_MODE_VALUES:
         submitted_chaos_draft_mode = select_defaults["chaos_draft_mode"]
     updated_config["chaos_draft_mode"] = submitted_chaos_draft_mode
+    updated_config["chaos_sound_profile"] = resolve_chaos_sound_profile(
+        form_data.get("chaos_sound_profile", current_config.get("chaos_sound_profile"))
+    )
 
     submitted_allow_repeats = (form_data.get("allow_repeats") or "").strip()
     if submitted_allow_repeats not in {"0", "1"}:
@@ -6027,10 +6033,73 @@ def get_chaos_cached_image_paths(card_uuid, page_kind, face_name, image_url):
     }
 
 
-def download_chaos_image_to_cache(card_uuid, page_kind, face_name, image_url):
+_card_image_downloads = {}
+_card_image_download_lock = threading.Lock()
+
+
+def download_chaos_image_to_cache(card_uuid, page_kind, face_name, image_url, *, scanner_session=None):
     if not image_url:
         return None
 
+    # A viewer, print job and scanner can all miss the same file at once.
+    # Share the entire quality fallback sequence without blocking unrelated cards.
+    candidates = tuple(build_scryfall_candidate_image_urls(image_url))
+    key = (card_uuid, page_kind, face_name, candidates)
+    download = Future()
+    with _card_image_download_lock:
+        pending = _card_image_downloads.setdefault(key, download)
+    if pending is not download:
+        return pending.result()
+    try:
+        result = _cache_card_image_candidates(card_uuid, page_kind, face_name, candidates, scanner_session)
+        download.set_result(result)
+        return result
+    except BaseException as exc:
+        download.set_exception(exc)
+        raise
+    finally:
+        with _card_image_download_lock:
+            del _card_image_downloads[key]
+
+
+def _valid_scryfall_image(path):
+    try:
+        with Image.open(path, formats=("JPEG", "PNG")) as image:
+            if min(image.size) < 100 or image.width * image.height > 16_000_000:
+                return False
+            image.load()
+        return True
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return False
+
+
+def _save_card_image_response(response, path, scryfall):
+    response.raise_for_status()
+    if scryfall and (
+        response.status_code != 200
+        or not response.headers.get("Content-Type", "").lower().startswith("image/")
+    ):
+        return False
+    temp_path = f"{path}.{threading.get_ident()}.tmp"
+    try:
+        with open(temp_path, "wb") as target:
+            for chunk in response.iter_content(65536):
+                if scryfall and target.tell() + len(chunk) > 4_000_000:
+                    return False
+                target.write(chunk)
+        if scryfall and not _valid_scryfall_image(temp_path):
+            return False
+        os.replace(temp_path, path)
+        return True
+    finally:
+        if os.path.exists(temp_path):
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
+
+
+def _cache_card_image_candidates(card_uuid, page_kind, face_name, candidate_urls, scanner_session):
     download_started_at = time.perf_counter()
 
     ensure_download_directories()
@@ -6040,14 +6109,15 @@ def download_chaos_image_to_cache(card_uuid, page_kind, face_name, image_url):
         "Accept": "*/*",
     }
 
-    candidate_urls = build_scryfall_candidate_image_urls(image_url)
+    client = scanner_session or requests
     last_exception = None
 
     for candidate_url in candidate_urls:
         cache_paths = get_chaos_cached_image_paths(card_uuid, page_kind, face_name, candidate_url)
         abs_path = cache_paths["absolute_path"]
 
-        if os.path.exists(abs_path):
+        # The scanner already tried local files and may be here to repair a bad one.
+        if os.path.isfile(abs_path) and (scanner_session is None or _valid_scryfall_image(abs_path)):
             elapsed_ms = (
                 time.perf_counter() - download_started_at
             ) * 1000.0
@@ -6064,28 +6134,16 @@ def download_chaos_image_to_cache(card_uuid, page_kind, face_name, image_url):
             return cache_paths
 
         try:
-            response = requests.get(candidate_url, headers=headers, timeout=IMAGE_DOWNLOAD_TIMEOUT_SECONDS)
-            response.raise_for_status()
-
-            temp_abs_path = (
-                f"{abs_path}.{threading.get_ident()}.tmp"
-            )
-
-            try:
-                with open(temp_abs_path, "wb") as file_handle:
-                    file_handle.write(response.content)
-
-                os.replace(
-                    temp_abs_path,
-                    abs_path,
-                )
-
-            finally:
-                if os.path.exists(temp_abs_path):
-                    try:
-                        os.remove(temp_abs_path)
-                    except OSError:
-                        pass
+            scryfall = parse_scryfall_image_url(candidate_url) is not None
+            if scanner_session is not None and candidate_url != candidate_urls[0]:
+                # Keep fallback requests spaced like the scanner's regular requests.
+                time.sleep(0.15)
+            with client.get(
+                candidate_url, headers=headers, stream=True, allow_redirects=not scryfall,
+                timeout=(4, 10) if scanner_session is not None else IMAGE_DOWNLOAD_TIMEOUT_SECONDS,
+            ) as response:
+                if not _save_card_image_response(response, abs_path, scryfall):
+                    continue
 
             elapsed_ms = (
                 time.perf_counter() - download_started_at
@@ -6111,12 +6169,35 @@ def download_chaos_image_to_cache(card_uuid, page_kind, face_name, image_url):
                 f"face_name={face_name} | url={candidate_url} | error={str(exc)}"
             )
 
+            # A missing quality can fall back. Never keep trying through rate limits
+            # or keep a background scanner update running during an outage.
+            status = exc.response.status_code if exc.response is not None else None
+            if status == 429 or (scanner_session is not None and status != 404):
+                raise
             continue
 
     if last_exception:
         raise last_exception
 
     return None
+
+
+def cache_scanner_image(card_uuid, scryfall_id, session):
+    from scanner.artwork import SID
+
+    if not SID.fullmatch(scryfall_id or ""):
+        return None
+    row = get_chaos_card_by_uuid(card_uuid)
+    if not row or row["scryfall_id"] != scryfall_id:
+        return None
+    # Use the viewer's front-face cache identity, but never fetch arbitrary URLs
+    # from a card record during a background update.
+    face = get_chaos_card_image_face_context(row, "front")
+    return download_chaos_image_to_cache(
+        card_uuid, face["page_kind"], face["face_name"],
+        build_scryfall_image_url(scryfall_id), scanner_session=session,
+    )
+
 
 def try_download_chaos_image_to_cache(card_uuid, page_kind, face_name, image_url, context_label="CHAOS IMAGE"):
     try:
@@ -19994,22 +20075,25 @@ def run_refresh_job(force_download=False):
             sets_represented=summary["sets_represented"],
         )
 
-        # Legacy price-based search sorting still uses this snapshot. Its
-        # optional refresh must never fail the card/booster database refresh.
-        # Pack prices use the independent market-price cache instead.
+        # Search and possible pulls use this snapshot. A failed price download
+        # must not fail the card refresh or invalidate on-demand vendor quotes.
         try:
             download_all_prices_today_json()
             set_refresh_status(
                 stage="Importing Price Data",
-                message="Importing legacy search price data into SQLite...",
+                message="Importing Mana Pool, Card Kingdom and TCGplayer prices...",
                 cards_processed=summary["cards_imported"],
                 cards_imported=summary["cards_imported"],
                 sets_represented=summary["sets_represented"],
             )
             imported_price_rows = import_all_prices_today_into_database()
             set_import_metadata("card_prices_imported", imported_price_rows)
+            append_refresh_detail_line(
+                f"Imported {imported_price_rows:,} pricing records from MTGJSON "
+                "(Mana Pool, Card Kingdom and TCGplayer)."
+            )
         except Exception as exc:
-            append_refresh_detail_line(f"Optional legacy search prices unavailable: {exc}")
+            append_refresh_detail_line(f"Optional paper price snapshot unavailable: {exc}")
 
         set_refresh_status(step="finish", stage="Finalizing Database", message="Saving refresh results...")
         refresh_finished_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
@@ -20380,6 +20464,7 @@ def play_draft():
             current_game_mode=current_game_mode,
             open_print_in_new_tab=print_settings["open_in_new_tab"],
             sound_enabled=(config.get("sound_enabled") or "1").strip() == "1",
+            chaos_sound_profile=resolve_chaos_sound_profile(config.get("chaos_sound_profile")),
             chaos_draft_export_format=(config.get("chaos_draft_export_format") or "none").strip().lower(),
             enable_track_packs=(config.get("enable_track_packs") or "1").strip() == "1",
             print_card_backs=(chaos_print_config.get("print_card_backs") or "1").strip() == "1",
@@ -20418,6 +20503,7 @@ def play_draft():
             current_game_mode=current_game_mode,
             open_print_in_new_tab=print_settings["open_in_new_tab"],
             sound_enabled=(config.get("sound_enabled") or "1").strip() == "1",
+            chaos_sound_profile=resolve_chaos_sound_profile(config.get("chaos_sound_profile")),
             chaos_draft_export_format=(config.get("chaos_draft_export_format") or "archidekt").strip().lower(),
             print_card_backs=(chaos_print_config.get("print_card_backs") or "1").strip() == "1",
             active_print_template=(
@@ -22953,6 +23039,7 @@ def config():
             "draft_modes",
             "print_settings",
             "chaos_print_settings",
+            "chaos_sounds",
             "momir_modes",
             "other_modes",
             "card_repeats",
@@ -23128,6 +23215,7 @@ def config():
         "other_modes": "0",
         "print_settings": "0",
         "chaos_print_settings": "0",
+        "chaos_sounds": "0",
         "momir_print_settings": "0",
         "primary_types": "0",
         "supplemental_types": "0",
@@ -23150,6 +23238,9 @@ def config():
         config=config_values,
         momir_mode=resolved_momir_mode,
         chaos_draft_mode=resolved_chaos_draft_mode,
+        chaos_sound_profiles=CHAOS_SOUND_PROFILES,
+        chaos_sound_profile=resolve_chaos_sound_profile(config_values.get("chaos_sound_profile")),
+        default_chaos_sound_profile=DEFAULT_CHAOS_SOUND_PROFILE,
         momir_print_config=momir_print_config,
         chaos_print_config=chaos_print_config,
         primary_type_keys=PRIMARY_TYPE_KEYS,
@@ -32039,8 +32130,17 @@ def campaign_pack_empty_state(campaign_id, draft_game_id):
     return ""
 
 
+_campaign_spin_lock = threading.Lock()
+
+
 @app.route("/campaign-chaos/spin", methods=["POST"])
 def campaign_chaos_spin():
+    # A second controller must see the first spin in history before it picks.
+    with _campaign_spin_lock:
+        return _select_and_record_campaign_pack()
+
+
+def _select_and_record_campaign_pack():
     selected_chaos_campaign_id = get_selected_chaos_campaign_id()
     active_draft_game = get_selected_or_create_chaos_draft_game(
         campaign_id=selected_chaos_campaign_id,
@@ -40216,10 +40316,14 @@ def sets():
 from scanner.updates import updater as scanner_updater
 from ui.catalogue import register_catalogue_routes
 from db.catalogue import ensure_schema as ensure_catalogue_schema
+scanner_updater.cache_image = cache_scanner_image
 register_catalogue_routes(app, globals())
 
 from ui.print_packages import register_print_package_routes
 register_print_package_routes(app, globals())
+
+from ui.draft_tv import register_draft_tv
+register_draft_tv(app, get_request_config, build_access_url, build_qr_code_png_bytes)
 
 from commander.routes import register_commander_routes
 from commander.guidance import start_monitor as start_commander_guidance_monitor

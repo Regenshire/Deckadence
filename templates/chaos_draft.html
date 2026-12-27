@@ -11,7 +11,7 @@
   rel="stylesheet"
   href="{{ url_for('static', filename='css/chaos_draft.css', v='shared-spin-1') }}"
 />
-<link rel="stylesheet" href="{{ url_for('static', filename='css/spin_logo.css', v='arcane-1') }}" />
+<link rel="stylesheet" href="{{ url_for('static', filename='css/spin_logo.css', v='arcane-2') }}" />
 {% if global_card_upscaling_control_enabled %}
 <link
   rel="stylesheet"
@@ -27,6 +27,7 @@
   href="{{ url_for('static', filename='css/print_export_modal.css', v='inkjet-6') }}"
 />
 <link rel="stylesheet" href="{{ url_for('static', filename='css/basic_chaos_theme.css', v='3') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/draft_tv.css', v='12') }}">
 <script defer src="{{ url_for('static', filename='js/campaign_stage_summary.js', v='3') }}"></script>
 {% endblock %} {% block content %}
 <div
@@ -34,6 +35,7 @@
   id="chaosDraftScreen"
   data-open-print-in-new-tab="{{ '1' if open_print_in_new_tab else '0' }}"
   data-sound-enabled="{{ '1' if sound_enabled else '0' }}"
+  data-sound-profile="{{ chaos_sound_profile }}"
   data-print-card-backs="{{ '1' if print_card_backs else '0' }}"
   data-chaos-export-format="{{ chaos_draft_export_format }}"
   data-chaos-spin-url="{{ url_for('chaos_draft_spin') }}"
@@ -57,6 +59,7 @@
       </div>
 
       <div class="chaos-draft-top-actions">
+        {% include "_draft_tv_icon.html" %}
         <button
           type="button"
           id="chaosNextButton"
@@ -75,14 +78,8 @@
   </div>
 
   <div id="chaosDraftSpinner" class="chaos-draft-spinner-shell">
-    <div class="chaos-draft-spinner-window">
-      <div id="chaosDraftPointer" class="chaos-draft-pointer hidden">
-        <img
-          src="{{ url_for('static', filename='img/packpointer_gold.png') }}"
-          alt="Pack Pointer"
-        />
-      </div>
-
+    {% with embedded=true %}{% include "_draft_tv_stage.html" %}{% endwith %}
+    <div class="chaos-draft-spinner-window" data-pointer="{{ url_for('static', filename='img/packpointer_gold.png') }}">
       <div id="chaosDraftIdleCta" class="chaos-draft-idle-cta">
         <button
           type="button"
@@ -101,11 +98,6 @@
           {% include "_spin_logo.html" %}
         </button>
       </div>
-
-      <div
-        id="chaosDraftSpinnerTrack"
-        class="chaos-draft-spinner-track hidden"
-      ></div>
     </div>
   </div>
 
@@ -276,6 +268,7 @@
 {% endif %}
 <script src="{{ url_for('static', filename='js/spin_logo.js', v='arcane-1') }}"></script>
 {% include "_pack_card_editor.html" %}
-<script src="{{ url_for('static', filename='js/chaos_draft.js', v='pack-sort-1') }}"></script>
+{% include "_draft_tv_controls.html" %}
+<script src="{{ url_for('static', filename='js/chaos_draft.js', v='draft-tv-7') }}"></script>
 
 {% endblock %}

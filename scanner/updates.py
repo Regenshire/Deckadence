@@ -12,7 +12,9 @@ LOG = logging.getLogger(__name__)
 
 
 class Updater:
-    def __init__(self):
+    def __init__(self, cache_image=None):
+        # Installed by the host app so background jobs use its card image cache.
+        self.cache_image = cache_image
         self.lock = threading.RLock()
         self.worker = None
         self.stop = threading.Event()

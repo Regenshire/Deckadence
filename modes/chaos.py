@@ -1,6 +1,7 @@
 # *** CHAOS DRAFT - Generate Packs and Manage Campaigns ***
 import json
 import hashlib
+from collections import Counter
 from contextlib import closing
 import os
 import random
@@ -5283,35 +5284,37 @@ def get_selected_or_create_chaos_draft_game(campaign_id=None):
     }
 
 
-def get_draft_game_selected_pack_ids(draft_game_id):
+def _campaign_pack_type(pack):
+    return (pack["set_code"] or "").strip().upper(), (pack["booster_name"] or "").strip().lower()
+
+
+def _draft_game_selections(draft_game_id):
+    """Read used tracking IDs and the most recent product from the same draft history."""
     ensure_chaos_draft_game_schema()
 
     parsed_draft_game_id = normalize_optional_int(draft_game_id)
 
     if parsed_draft_game_id is None:
-        return set()
+        return set(), None
 
-    conn = get_db_connection()
-    cursor = conn.cursor()
+    with closing(get_db_connection()) as conn:
+        rows = conn.execute(
+            """
+            SELECT o.tracked_pack_id, p.set_code, p.booster_name
+            FROM tracked_chaos_pack_openings o
+            LEFT JOIN tracked_chaos_packs p ON p.tracked_pack_id = o.tracked_pack_id
+            WHERE o.draft_game_id = ? AND o.tracked_pack_id IS NOT NULL
+            ORDER BY o.opened_at_utc DESC, o.opening_id DESC
+            """,
+            (parsed_draft_game_id,),
+        ).fetchall()
 
-    cursor.execute(
-        """
-        SELECT DISTINCT tracked_pack_id
-        FROM tracked_chaos_pack_openings
-        WHERE draft_game_id = ?
-          AND tracked_pack_id IS NOT NULL
-        """,
-        (parsed_draft_game_id,),
-    )
+    used = {int(row["tracked_pack_id"]) for row in rows}
+    return used, _campaign_pack_type(rows[0]) if rows else None
 
-    rows = cursor.fetchall()
-    conn.close()
 
-    return {
-        int(row["tracked_pack_id"])
-        for row in rows
-        if row["tracked_pack_id"] is not None
-    }
+def get_draft_game_selected_pack_ids(draft_game_id):
+    return _draft_game_selections(draft_game_id)[0]
 
 def get_chaos_draft_game_display_label(draft_game):
     if not draft_game:
@@ -6512,8 +6515,22 @@ def build_tracked_packs_combined_pdf(
         "printed_packs": printed_packs,
     }
 
+def _campaign_spin_candidates(packs, previous_type):
+    """Keep a different product between copies whenever the remaining pool permits."""
+    counts = Counter(_campaign_pack_type(pack) for pack in packs)
+    if len(counts) <= 1:
+        return packs
+
+    # When one product outnumbers all others combined, spending a different
+    # pack now would lose a separator. For example, A A B must start with A.
+    most_common, copies = counts.most_common(1)[0]
+    if copies * 2 > len(packs) and most_common != previous_type:
+        return [pack for pack in packs if _campaign_pack_type(pack) == most_common]
+    return [pack for pack in packs if _campaign_pack_type(pack) != previous_type]
+
+
 def build_campaign_chaos_spin_result(static_folder, write_debug_log_fn=None, campaign_id=None, draft_game_id=None):
-    excluded_pack_ids = get_draft_game_selected_pack_ids(draft_game_id)
+    excluded_pack_ids, previous_type = _draft_game_selections(draft_game_id)
 
     campaign_packs = get_tracked_chaos_packs_for_campaign_spin(
         static_folder,
@@ -6524,16 +6541,12 @@ def build_campaign_chaos_spin_result(static_folder, write_debug_log_fn=None, cam
     if not campaign_packs:
         return None
 
-    shuffled_packs = list(campaign_packs)
-    random.shuffle(shuffled_packs)
-
-    display_packs = shuffled_packs[:15]
-
-    if not display_packs:
-        return None
-
-    winning_stop_index = random.randint(0, len(display_packs) - 1)
-    winning_pack = display_packs[winning_stop_index]
+    # Choose from the entire remaining pool before limiting the animation to 15 packs.
+    winning_pack = random.choice(_campaign_spin_candidates(campaign_packs, previous_type))
+    others = [pack for pack in campaign_packs if pack is not winning_pack]
+    display_packs = random.sample(others, min(14, len(others)))
+    winning_stop_index = random.randrange(len(display_packs) + 1)
+    display_packs.insert(winning_stop_index, winning_pack)
 
     cards = get_tracked_chaos_pack_cards(winning_pack["tracked_pack_id"])
 
